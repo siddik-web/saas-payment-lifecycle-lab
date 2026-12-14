@@ -63,10 +63,18 @@ See [.env.example](.env.example). Never commit your real `.env` file.
 2. Stripe redirects the customer to hosted Checkout.
 3. `GET /success?session_id=...` displays a status page. The page does **not** grant access.
 4. Stripe sends `checkout.session.completed`; the webhook verifies the signature and atomically records the event plus its outbox payload.
-5. The webhook atomically claims the outbox row with a five-minute lease, then dispatches it to Inngest using the Stripe event ID as the stable event ID. Failed sends return the row to pending; crashed workers leave a lease that can be reclaimed after expiry.\n6. A scheduled Inngest worker scans up to 50 pending or expired-lease rows every minute. Atomic database claims prevent the webhook handler and sweeper from dispatching the same row concurrently.
-6. An Inngest function retrieves the session from Stripe, verifies it is paid, completes the purchase, and sends emails.
-7. `charge.refunded` updates refund state; only a full refund revokes entitlement.
-8. `checkout.session.expired` marks the purchase abandoned. Recovery email delivery remains a practice task.
+5. The webhook atomically claims the outbox row with a five-minute lease, then dispatches it to Inngest using the Stripe event ID as the stable event ID. Failed sends return the row to pending; crashed workers leave a lease that can be reclaimed after expiry.
+6. A scheduled Inngest worker scans up to 50 pending or expired-lease rows every minute. Atomic database claims prevent the webhook handler and sweeper from dispatching the same row concurrently.
+7. An Inngest function retrieves the session from Stripe, verifies it is paid, completes the purchase, and sends emails.
+8. `charge.refunded` updates refund state; only a full refund revokes entitlement.
+9. `checkout.session.expired` marks the purchase abandoned. Recovery email delivery remains a practice task.
+
+
+## Durable side effects and recovery
+
+Purchase and admin emails use stable keys in the `side_effects` table, so concurrent Inngest retries cannot start the same notification twice. Failed effects can be retried, and abandoned processing leases can be reclaimed after ten minutes.
+
+Webhook outbox deliveries move to `dead_letter` after ten failed dispatch attempts. The scheduled sweeper ignores dead-letter rows; inspect the saved error and attempts before manually re-queuing one. The database ledger narrows duplicate risk, but a crash after an email provider accepts a message and before the ledger is marked complete is an external exactly-once boundary. Production systems should also use provider-side idempotency where supported.
 
 ## Webhook events
 
