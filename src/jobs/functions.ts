@@ -2,7 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { inngest } from "./client";
 import { db } from "../db";
 import { purchases } from "../db/schema";
-import { createRecoveryToken, hashRecoveryToken } from "../lib/recovery";
+import { createRecoveryToken, hashRecoveryToken, shouldSendRecoveryEmail } from "../lib/recovery";
 import { getStripe } from "../lib/stripe";
 import { abandonedCheckoutEmailHtml, adminPurchaseEmailHtml, purchaseEmailHtml, refundEmailHtml, sendEmail } from "../lib/email";
 import { getRefundStatus, mergeRefundedAmount, shouldRevokeAccess } from "../lib/refunds";
@@ -141,7 +141,7 @@ export const expireCheckout = inngest.createFunction(
       const purchase = await db.query.purchases.findFirst({
         where: eq(purchases.stripeCheckoutSessionId, sessionId),
       });
-      if (!purchase || purchase.status !== "abandoned" || !purchase.recoveryConsent) {
+      if (!purchase || !shouldSendRecoveryEmail(purchase.recoveryConsent, purchase.status)) {
         return null;
       }
 
