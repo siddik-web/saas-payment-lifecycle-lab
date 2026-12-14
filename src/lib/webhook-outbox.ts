@@ -12,6 +12,7 @@ type OutboxPayload = {
 type EventSender = (event: OutboxPayload & { id: string }) => Promise<unknown>;
 
 const CLAIM_LEASE_MS = 5 * 60 * 1000;
+const MAX_DISPATCH_ATTEMPTS = 10;
 
 export async function persistVerifiedStripeEvent(
   database: PaymentDb,
@@ -97,7 +98,7 @@ export async function dispatchWebhookOutboxEntry(
     return { claimed: true, dispatched: true };
   } catch (error) {
     await database.update(webhookOutbox).set({
-      status: "pending",
+      status: sql`case when ${webhookOutbox.attempts} + 1 >= ${MAX_DISPATCH_ATTEMPTS} then 'dead_letter' else 'pending' end`,
       lockedAt: null,
       attempts: sql`${webhookOutbox.attempts} + 1`,
       lastError: error instanceof Error ? error.message.slice(0, 1000) : "Unknown queue error",
