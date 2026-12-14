@@ -5,8 +5,9 @@ import { serve as serveInngest } from "inngest/hono";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { purchases, stripeEvents, users } from "./db/schema";
+import { purchases, stripeEvents, users, webhookOutbox } from "./db/schema";
 import { getStripe, verifyStripeEvent } from "./lib/stripe";
+import { routeStripeEvent } from "./lib/webhook-routing";
 import { inngest } from "./jobs/client";
 import { completePurchase, expireCheckout, processRefund } from "./jobs/functions";
 
@@ -82,39 +83,65 @@ app.post("/api/webhooks/stripe", async (c) => {
     return c.json({ error: "Invalid webhook signature" }, 400);
   }
 
-  const [newEvent] = await db.insert(stripeEvents)
-    .values({ id: event.id, type: event.type })
-    .onConflictDoNothing()
-    .returning({ id: stripeEvents.id });
+  const routed = routeStripeEvent(event);
+  const outboxEntry = await db.transaction(async (tx) => {
+    const [newEvent] = await tx.insert(stripeEvents)
+      .values({ id: event.id, type: event.type })
+      .onConflictDoNothing()
+      .returning({ id: stripeEvents.id });
 
-  // Stripe retries deliveries. Only the request that inserted the event may enqueue it.
-  if (!newEvent) return c.json({ received: true, duplicate: true });
+    if (!newEvent) {
+      return tx.query.webhookOutbox.findFirst({
+        where: eq(webhookOutbox.stripeEventId, event.id),
+      });
+    }
+
+    const [created] = await tx.insert(webhookOutbox).values({
+      id: crypto.randomUUID(),
+      stripeEventId: event.id,
+      eventType: event.type,
+      payload: routed ? { name: routed.name, data: routed.data } : {},
+      status: routed ? "pending" : "dispatched",
+      dispatchedAt: routed ? null : new Date(),
+    }).returning();
+
+    return created;
+  });
+
+  // An event already dispatched is a safe duplicate. Pending entries are retried
+  // from the durable outbox when Stripe redelivers after a transient queue failure.
+  if (!outboxEntry || outboxEntry.status === "dispatched") {
+    return c.json({ received: true, duplicate: true });
+  }
 
   try {
-    if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
-      const session = event.data.object;
-      await inngest.send({ name: "payment/checkout.completed", data: { sessionId: session.id } });
-    } else if (event.type === "checkout.session.expired") {
-      const session = event.data.object;
-      await inngest.send({ name: "stripe/checkout.expired", data: { sessionId: session.id } });
-    } else if (event.type === "charge.refunded") {
-      const charge = event.data.object;
-      const paymentIntentId = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
-      if (paymentIntentId) {
-        await inngest.send({ name: "stripe/refund.updated", data: {
-          paymentIntentId,
-          amountRefunded: charge.amount_refunded,
-          originalAmount: charge.amount,
-        } });
-      }
-    }
+    const payload = outboxEntry.payload as {
+      name: "payment/checkout.completed" | "stripe/checkout.expired" | "stripe/refund.updated";
+      data: Record<string, string | number>;
+    };
+
+    await inngest.send({
+      id: outboxEntry.stripeEventId,
+      name: payload.name,
+      data: payload.data,
+    });
+
+    await db.update(webhookOutbox).set({
+      status: "dispatched",
+      dispatchedAt: new Date(),
+      attempts: outboxEntry.attempts + 1,
+      lastError: null,
+    }).where(eq(webhookOutbox.id, outboxEntry.id));
 
     return c.json({ received: true });
   } catch (error) {
-    // Remove the inbox fence so Stripe's retry can enqueue the event after a transient failure.
-    await db.delete(stripeEvents).where(eq(stripeEvents.id, event.id));
-    console.error("Webhook processing failed", error);
-    return c.json({ error: "Webhook could not be queued" }, 500);
+    await db.update(webhookOutbox).set({
+      attempts: outboxEntry.attempts + 1,
+      lastError: error instanceof Error ? error.message.slice(0, 1000) : "Unknown queue error",
+    }).where(eq(webhookOutbox.id, outboxEntry.id));
+
+    console.error("Webhook outbox dispatch failed", error);
+    return c.json({ error: "Webhook queued for retry" }, 500);
   }
 });
 
