@@ -1,0 +1,59 @@
+# Practice Exercises
+
+Use Stripe test mode throughout. Do not add real API keys to Git.
+
+## M1 — Foundation
+- [x] Create a Bun + TypeScript API.
+- [x] Add PostgreSQL and a Drizzle schema.
+- [ ] Add schema migrations and verify them on a clean database.
+- [ ] Add database integration tests.
+
+## M2 — Checkout
+- [x] Create a pending purchase before redirecting to Stripe.
+- [x] Create a hosted Checkout Session with an idempotency key.
+- [x] Keep price IDs on the server.
+- [ ] Add authenticated customer accounts and ownership checks.
+- [ ] Add a checkout-session status endpoint with rate limiting.
+
+## M3 — Webhooks
+- [x] Verify Stripe signatures using the raw request body.
+- [x] Handle checkout completion, expiry, and refunds.
+- [ ] Implement a transactional inbox/outbox pattern so event recording and queueing cannot drift apart.
+- [ ] Add duplicate and out-of-order event tests.
+
+## M4 — Durable jobs
+- [x] Add Inngest functions with retries and isolated steps.
+- [ ] Add an idempotency key per side effect.
+- [ ] Add a dead-letter/reconciliation workflow.
+
+## M5 — Emails
+- [x] Add Resend integration with local dry-run behavior.
+- [x] Add a basic purchase confirmation template.
+- [ ] Add React Email components and preview scripts.
+- [ ] Add admin, refund, and abandoned-checkout templates.
+
+## M6 — Refunds
+- [x] Distinguish partial and full refunds.
+- [x] Revoke the demo entitlement only for full refunds.
+- [ ] Add an admin-only refund endpoint with authorization and audit logs.
+- [ ] Test multiple partial refunds that eventually total a full refund.
+
+## M7 — Recovery
+- [x] Mark expired checkout sessions as abandoned.
+- [ ] Send a recovery email only when the customer has consented.
+- [ ] Use a signed, expiring recovery link and never reuse the old Checkout Session.
+
+## M8 — Production hardening
+- [ ] Add structured logs and request IDs.
+- [ ] Add rate limiting, CSRF strategy, and authentication.
+- [ ] Add CI with typecheck and tests.
+- [ ] Add reconciliation for Stripe payments missing locally.
+- [ ] Add monitoring and deployment documentation.
+
+## Discussion prompts
+
+1. Why is a browser redirect insufficient proof of payment?
+2. What can go wrong if the webhook sends an email before recording the event?
+3. Why should a partial refund normally preserve access?
+4. How would you handle a webhook arriving before the checkout session update commits?
+5. How would you prevent a retry from sending duplicate emails?
