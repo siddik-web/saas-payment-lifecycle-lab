@@ -1,0 +1,41 @@
+# Customer accounts and subscriptions (M9)
+
+## Passwordless sign-in
+
+1. A customer requests a link at `/login` (`POST /api/auth/request-link`).
+2. The app creates a random one-time token, stores only its SHA-256 hash, and emails the link.
+3. The link expires after 15 minutes and can be consumed once at `GET /api/auth/verify`.
+4. Successful verification creates a 30-day opaque session. The browser receives an HttpOnly, SameSite=Lax cookie; production also sets Secure.
+5. `POST /api/auth/logout` revokes the session server-side and clears the cookie.
+
+The request endpoint returns the same message for known and unknown email addresses. Tokens are random and never stored in plaintext. Configure Resend for real delivery; without `RESEND_API_KEY`, the existing local dry-run logs the email destination and does not deliver a link.
+
+## Customer API
+
+- `GET /api/account`: authenticated customer profile, own purchase history, and own subscription records.
+- `GET /api/purchases/:id`: requires an authenticated session and verifies purchase ownership.
+- `POST /api/subscriptions/checkout`: authenticated subscription Checkout; requires `STRIPE_SUBSCRIPTION_PRICE_ID` and an `Idempotency-Key` header.
+- `POST /api/billing/portal`: creates a Stripe Customer Portal session for the customer's existing Stripe billing profile.
+
+Configure the Stripe Customer Portal in the Stripe Dashboard before testing portal actions. Portal availability depends on the features enabled for the Stripe account.
+
+## Subscription lifecycle
+
+The subscription Checkout Session stores the internal user ID in subscription metadata. Signed Stripe webhook events `customer.subscription.created`, `customer.subscription.updated`, and `customer.subscription.deleted` are routed through the existing durable webhook outbox to an Inngest sync job. The job retrieves the current subscription from Stripe and upserts its status, price, period end, customer ID, and cancellation-at-period-end flag.
+
+The app treats Stripe as the source of truth. Do not grant paid features based only on a browser redirect or on the local subscription row without checking its status. For real entitlements, define a product/price-to-feature mapping and explicit policy for `past_due`, `unpaid`, `paused`, and grace periods.
+
+## Local test flow
+
+1. Set `RESEND_API_KEY` and `EMAIL_FROM`, or use dry-run mode and inspect the local server output.
+2. Start PostgreSQL, API, and Inngest; run `bun run db:push`.
+3. Open `/login`, request a link, and follow the emailed or locally logged URL.
+4. Confirm `GET /api/account` returns only the signed-in user's data; unauthenticated requests should return 401.
+5. Set a Stripe test-mode recurring price as `STRIPE_SUBSCRIPTION_PRICE_ID`.
+6. Configure the Customer Portal in Stripe Dashboard and complete a test subscription Checkout.
+7. Forward subscription lifecycle events with Stripe CLI and verify the subscription row changes after the Inngest sync job runs.
+8. Verify another customer cannot read the first customer's purchase or subscription data.
+
+## Production follow-ups
+
+This is a practice implementation, not a production identity platform. Add CSRF protection and Origin validation for cookie-authenticated mutations, session rotation and device/session management, login-link resend throttling by email, durable email delivery, cleanup jobs for expired tokens/sessions, and stronger abuse detection. The current process-local IP limiter is not shared across replicas. Review the deployment guide before public exposure.
