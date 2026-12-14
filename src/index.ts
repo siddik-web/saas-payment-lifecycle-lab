@@ -1,6 +1,9 @@
 import "dotenv/config";
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
+import { logger } from "./lib/logger";
+import { incrementMetric, metricsSnapshot } from "./lib/metrics";
+import { rateLimit } from "./lib/rate-limit";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
 import { and, eq, gt } from "drizzle-orm";
@@ -13,14 +16,76 @@ import { hashRecoveryToken, verifyRecoveryToken } from "./lib/recovery";
 import { routeStripeEvent } from "./lib/webhook-routing";
 import { dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "./lib/webhook-outbox";
 import { inngest } from "./jobs/client";
-import { completePurchase, dispatchPendingWebhookOutboxJob, expireCheckout, processRefund } from "./jobs/functions";
+import { completePurchase, dispatchPendingWebhookOutboxJob, expireCheckout, processRefund, reconcileStripePaymentsJob } from "./jobs/functions";
 
 const app = new Hono();
 const port = Number(process.env.PORT ?? 3000);
 const appUrl = process.env.APP_URL ?? `http://localhost:${port}`;
-const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutboxJob];
+const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutboxJob, reconcileStripePaymentsJob];
 
+app.use("*", async (c, next) => {
+  const supplied = c.req.header("x-request-id") ?? "";
+  const requestId = /^[a-zA-Z0-9._-]{1,128}$/.test(supplied) ? supplied : crypto.randomUUID();
+  const started = Date.now();
+  c.header("X-Request-ID", requestId);
+  try {
+    await next();
+    incrementMetric("http_requests_total");
+    incrementMetric("http_status_" + c.res.status);
+    logger.info("http_request_completed", {
+      requestId,
+      method: c.req.method,
+      path: new URL(c.req.url).pathname,
+      status: c.res.status,
+      durationMs: Date.now() - started,
+    });
+  } catch (error) {
+    incrementMetric("http_requests_total");
+    incrementMetric("http_errors_total");
+    logger.error("http_request_failed", {
+      requestId,
+      method: c.req.method,
+      path: new URL(c.req.url).pathname,
+      durationMs: Date.now() - started,
+      error: error instanceof Error ? error.message : "Unknown error",
+    });
+    throw error;
+  }
+});
+
+app.onError((error, c) => {
+  logger.error("unhandled_http_error", {
+    requestId: c.res.headers.get("X-Request-ID"),
+    error: error.message,
+  });
+  return c.json({ error: "Internal server error", requestId: c.res.headers.get("X-Request-ID") }, 500);
+});
+
+app.get("/health/live", (c) => c.json({ ok: true, service: "saas-payment-lifecycle-lab" }));
 app.get("/health", (c) => c.json({ ok: true, service: "saas-payment-lifecycle-lab" }));
+app.get("/health/ready", async (c) => {
+  try {
+    await db.execute({ sql: "select 1", params: [] } as never);
+    return c.json({ ok: true, checks: { database: "ok" } });
+  } catch {
+    return c.json({ ok: false, checks: { database: "failed" } }, 503);
+  }
+});
+app.get("/metrics", async (c) => {
+  const configuredToken = process.env.ADMIN_API_TOKEN ?? "";
+  const authorization = c.req.header("authorization") ?? "";
+  const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const expectedBytes = Buffer.from(configuredToken);
+  const suppliedBytes = Buffer.from(supplied);
+  if (!configuredToken || expectedBytes.length !== suppliedBytes.length || !timingSafeEqual(expectedBytes, suppliedBytes)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  return c.json(metricsSnapshot());
+});
+
+app.use("/api/checkout", rateLimit({ prefix: "checkout", limit: 10, windowMs: 60_000 }));
+app.use("/api/admin/refunds", rateLimit({ prefix: "admin-refunds", limit: 10, windowMs: 60_000 }));
+app.use("/recover", rateLimit({ prefix: "recovery", limit: 20, windowMs: 60_000 }));
 
 app.get("/", (c) => c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment Lifecycle Lab</title><style>body{font:16px system-ui;max-width:680px;margin:8vh auto;padding:24px;color:#172033}main{border:1px solid #dbe2ea;border-radius:18px;padding:32px}input,button{font:inherit;padding:12px;border-radius:8px}input{border:1px solid #cbd5e1;width:100%;box-sizing:border-box;margin:8px 0 16px}button{background:#172033;color:white;border:0;cursor:pointer;width:100%}.muted{color:#64748b}</style></head><body><main><p class="muted">HANDS-ON PRACTICE PROJECT</p><h1>SaaS Payment Lifecycle Lab</h1><p>Test a one-time Pro purchase using Stripe Checkout.</p><form id="checkout"><label>Email address</label><input name="email" type="email" required placeholder="you@example.com"><label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0 16px"><input name="recoveryConsent" type="checkbox" value="true" style="width:auto;margin:3px 0 0"><span>Yes, email me one reminder if I leave checkout unfinished. I can ignore it; this is optional.</span></label><button>Continue to secure checkout</button></form><p class="muted" id="status">Stripe test mode only. No real charge.</p></main><script>document.querySelector('#checkout').addEventListener('submit',async e=>{e.preventDefault();const status=document.querySelector('#status');status.textContent='Creating checkout…';try{const r=await fetch('/api/checkout',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:new FormData(e.target).get('email'),recoveryConsent:new FormData(e.target).get('recoveryConsent')==='true'})});const data=await r.json();if(!r.ok)throw new Error(data.error||'Checkout failed');location.href=data.url}catch(err){status.textContent=err.message}})</script></body></html>`));
 
@@ -68,7 +133,7 @@ app.post("/api/checkout", async (c) => {
     return c.json({ url: session.url });
   } catch (error) {
     await db.delete(purchases).where(eq(purchases.id, purchaseId));
-    console.error("Checkout creation failed", error);
+    logger.error("checkout_creation_failed", { error: error instanceof Error ? error.message : "Unknown error" });
     return c.json({ error: "Could not create checkout session" }, 502);
   }
 });
@@ -121,7 +186,7 @@ app.get("/recover", async (c) => {
     if (!claimed) return c.text("This checkout recovery link has already been used.", 410);
     return c.redirect(session.url!, 303);
   } catch (error) {
-    console.error("Checkout recovery failed", error);
+    logger.error("checkout_recovery_failed", { error: error instanceof Error ? error.message : "Unknown error" });
     return c.text("We could not restart checkout. Please contact support.", 502);
   }
 });
@@ -241,11 +306,11 @@ app.post("/api/admin/refunds", async (c) => {
         lastError: error instanceof Error ? error.message.slice(0, 1000) : "Unknown Stripe error",
         updatedAt: new Date(),
       }).where(eq(refundAudits.id, reservation.auditId));
-      console.error("Admin refund request failed", error);
+      logger.error("admin_refund_request_failed", { error: error instanceof Error ? error.message : "Unknown error" });
       return c.json({ error: "Stripe refund request failed; inspect the audit record before retrying" }, 502);
     }
   } catch (error) {
-    console.error("Admin refund reservation failed", error);
+    logger.error("admin_refund_reservation_failed", { error: error instanceof Error ? error.message : "Unknown error" });
     return c.json({ error: "Could not reserve refund request" }, 500);
   }
 });
@@ -259,7 +324,7 @@ app.post("/api/webhooks/stripe", async (c) => {
     const rawBody = await c.req.text();
     event = await verifyStripeEvent(rawBody, signature);
   } catch (error) {
-    console.warn("Stripe webhook signature verification failed", error);
+    logger.warn("stripe_webhook_signature_verification_failed", { error: error instanceof Error ? error.message : "Unknown error" });
     return c.json({ error: "Invalid webhook signature" }, 400);
   }
 
@@ -282,7 +347,7 @@ app.post("/api/webhooks/stripe", async (c) => {
   }
 
   if (!dispatch.dispatched) {
-    console.error("Webhook outbox dispatch failed", dispatch.error);
+    logger.error("webhook_outbox_dispatch_failed", { error: dispatch.error });
     return c.json({ error: "Webhook queued for retry" }, 500);
   }
 
