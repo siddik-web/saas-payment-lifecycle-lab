@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type Stripe from "stripe";
 import { eq } from "drizzle-orm";
-import { purchases, sideEffects, stripeEvents, users, webhookOutbox } from "../src/db/schema";
+import { purchases, sideEffects, stripeEvents, users, webhookOutbox, usageCounters } from "../src/db/schema";
+import { consumeUsage } from "../src/lib/usage";
 import { dispatchPendingWebhookOutbox, dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "../src/lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../src/lib/purchase-state";
 import { runIdempotentSideEffect } from "../src/lib/side-effects";
@@ -20,6 +21,7 @@ describe.skipIf(!databaseEnabled)("webhook outbox PostgreSQL integration", () =>
   });
 
   beforeEach(async () => {
+    await database.delete(usageCounters);
     await database.delete(sideEffects);
     await database.delete(webhookOutbox);
     await database.delete(stripeEvents);
