@@ -9,7 +9,8 @@ import { dispatchPendingWebhookOutbox } from "../lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../lib/purchase-state";
 
 export const completePurchase = inngest.createFunction(
-  { id: "complete-purchase", retries: 5, triggers: [{ event: "payment/checkout.completed" }] },
+  { id: "complete-purchase", retries: 5 },
+  { event: "payment/checkout.completed" },
   async ({ event, step }) => {
     const sessionId = event.data.sessionId as string;
 
@@ -69,7 +70,8 @@ export const completePurchase = inngest.createFunction(
 );
 
 export const processRefund = inngest.createFunction(
-  { id: "process-refund", retries: 5, triggers: [{ event: "stripe/refund.updated" }] },
+  { id: "process-refund", retries: 5 },
+  { event: "stripe/refund.updated" },
   async ({ event, step }) => {
     const { paymentIntentId, amountRefunded, originalAmount } = event.data as {
       paymentIntentId: string; amountRefunded: number; originalAmount: number;
@@ -91,7 +93,8 @@ export const processRefund = inngest.createFunction(
 );
 
 export const expireCheckout = inngest.createFunction(
-  { id: "expire-checkout", retries: 3, triggers: [{ event: "stripe/checkout.expired" }] },
+  { id: "expire-checkout", retries: 3 },
+  { event: "stripe/checkout.expired" },
   async ({ event, step }) => {
     const sessionId = event.data.sessionId as string;
     await step.run("mark-checkout-abandoned", async () => {
@@ -104,7 +107,8 @@ export const expireCheckout = inngest.createFunction(
 // A scheduled safety net for webhook deliveries that were persisted but could not
 // be sent to Inngest. Each row is atomically claimed with a recoverable lease.
 export const dispatchPendingWebhookOutboxJob = inngest.createFunction(
-  { id: "dispatch-pending-webhook-outbox", retries: 2, concurrency: { limit: 1 }, triggers: [{ cron: "* * * * *" }] },
+  { id: "dispatch-pending-webhook-outbox", retries: 2, concurrency: { limit: 1 } },
+  { cron: "* * * * *" },
   async ({ step }) => {
     return step.run("dispatch-pending-outbox-batch", async () => {
       return dispatchPendingWebhookOutbox(
