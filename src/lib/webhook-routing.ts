@@ -49,5 +49,10 @@ export function routeStripeEvent(event: Stripe.Event): RoutedWebhookEvent | null
     };
   }
 
-  if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {\n    const subscription = event.data.object as Stripe.Subscription;\n    return { id: event.id, name: "stripe/subscription.sync", data: { subscriptionId: subscription.id, stripeEventId: event.id } };\n  }\n\n  return null;
+  if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
+    const subscription = event.data.object as Stripe.Subscription;
+    return { id: event.id, name: "stripe/subscription.sync", data: { subscriptionId: subscription.id, stripeEventId: event.id } };
+  }
+
+  return null;
 }
