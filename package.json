@@ -13,7 +13,8 @@
     "db:push": "drizzle-kit push",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "email:preview": "bunx tsx scripts/preview-emails.tsx"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",
