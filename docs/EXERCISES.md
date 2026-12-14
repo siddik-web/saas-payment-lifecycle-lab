@@ -42,8 +42,8 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 
 ## M7 — Recovery
 - [x] Mark expired checkout sessions as abandoned.
-- [ ] Send a recovery email only when the customer has consented.
-- [ ] Use a signed, expiring recovery link and never reuse the old Checkout Session.
+- [x] Capture explicit optional consent at checkout and send a durable reminder only for consented abandoned purchases.
+- [x] Use a signed 48-hour, single-use recovery link; validate its stored hash and create a fresh Stripe Checkout Session.
 
 ## M8 — Production hardening
 - [ ] Add structured logs and request IDs.
