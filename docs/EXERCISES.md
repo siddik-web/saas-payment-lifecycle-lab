@@ -18,8 +18,10 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 ## M3 — Webhooks
 - [x] Verify Stripe signatures using the raw request body.
 - [x] Handle checkout completion, expiry, and refunds.
-- [ ] Implement a transactional inbox/outbox pattern so event recording and queueing cannot drift apart.
-- [ ] Add duplicate and out-of-order event tests.
+- [x] Persist verified webhook events and queue payloads atomically in a transactional inbox/outbox.
+- [x] Add unit tests for event routing and unsupported event handling.
+- [ ] Add database-backed duplicate-delivery, concurrent-delivery, and out-of-order integration tests.
+- [ ] Add a scheduled outbox sweeper for pending rows that are not retried by Stripe.
 
 ## M4 — Durable jobs
 - [x] Add Inngest functions with retries and isolated steps.
