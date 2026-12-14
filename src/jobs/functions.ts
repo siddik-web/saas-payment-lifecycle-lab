@@ -7,6 +7,7 @@ import { purchaseEmailHtml, sendEmail } from "../lib/email";
 import { getRefundStatus, shouldRevokeAccess } from "../lib/refunds";
 import { dispatchPendingWebhookOutbox } from "../lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../lib/purchase-state";
+import { runIdempotentSideEffect } from "../lib/side-effects";
 
 export const completePurchase = inngest.createFunction(
   { id: "complete-purchase", retries: 5 },
@@ -46,22 +47,32 @@ export const completePurchase = inngest.createFunction(
 
     if (session.email) {
       await step.run("send-customer-confirmation", async () => {
-        await sendEmail({
-          to: session.email!,
-          subject: "Your Payment Lab purchase is confirmed",
-          html: purchaseEmailHtml(session.email!, session.amount, session.currency),
-        });
+        await runIdempotentSideEffect(
+          db,
+          "purchase-confirmation:" + session.id,
+          "purchase_confirmation_email",
+          () => sendEmail({
+            to: session.email!,
+            subject: "Your Payment Lab purchase is confirmed",
+            html: purchaseEmailHtml(session.email!, session.amount, session.currency),
+          }),
+        );
       });
     }
 
     const adminEmail = process.env.ADMIN_EMAIL;
     if (adminEmail) {
       await step.run("send-admin-notification", async () => {
-        await sendEmail({
-          to: adminEmail,
-          subject: "New Payment Lab purchase",
-          html: `<p>New purchase received: ${session.amount} ${session.currency.toUpperCase()}.</p>`,
-        });
+        await runIdempotentSideEffect(
+          db,
+          "admin-purchase-notification:" + session.id,
+          "admin_purchase_notification",
+          () => sendEmail({
+            to: adminEmail,
+            subject: "New Payment Lab purchase",
+            html: `<p>New purchase received: ${session.amount} ${session.currency.toUpperCase()}.</p>`,
+          }),
+        );
       });
     }
 
