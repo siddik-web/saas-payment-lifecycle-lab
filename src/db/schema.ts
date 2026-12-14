@@ -70,5 +70,20 @@ export const sideEffects = pgTable("side_effects", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+export const refundAudits = pgTable("refund_audits", {
+  id: text("id").primaryKey(),
+  purchaseId: text("purchase_id").notNull().references(() => purchases.id),
+  idempotencyKey: varchar("idempotency_key", { length: 255 }).notNull().unique(),
+  stripeRefundId: text("stripe_refund_id").unique(),
+  amount: integer("amount").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  actor: varchar("actor", { length: 128 }).notNull(),
+  reason: text("reason"),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 export type User = typeof users.$inferSelect;
 export type Purchase = typeof purchases.$inferSelect;
