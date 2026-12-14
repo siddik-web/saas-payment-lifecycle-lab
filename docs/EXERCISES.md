@@ -25,8 +25,8 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 
 ## M4 — Durable jobs
 - [x] Add Inngest functions with retries and isolated steps.
-- [ ] Add an idempotency key per side effect.
-- [ ] Add a dead-letter/reconciliation workflow.
+- [x] Add a durable idempotency ledger and stable keys for customer/admin purchase emails.
+- [x] Move webhook outbox rows to dead letter after ten failed dispatch attempts; add retry tests.
 
 ## M5 — Emails
 - [x] Add Resend integration with local dry-run behavior.
