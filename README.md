@@ -67,7 +67,7 @@ See [.env.example](.env.example). Never commit your real `.env` file.
 6. A scheduled Inngest worker scans up to 50 pending or expired-lease rows every minute. Atomic database claims prevent the webhook handler and sweeper from dispatching the same row concurrently.
 7. An Inngest function retrieves the session from Stripe, verifies it is paid, completes the purchase, and sends emails.
 8. `charge.refunded` updates refund state monotonically; only a cumulative full refund revokes entitlement.
-9. `checkout.session.expired` marks the purchase abandoned. Recovery email delivery remains a practice task.
+9. `checkout.session.expired` marks the purchase abandoned. A reminder is sent only when the customer explicitly opted in during checkout; its signed 48-hour link can be used once to create a fresh Stripe Checkout Session.
 
 
 ## Admin refunds (M6)
@@ -90,9 +90,11 @@ Purchase and admin emails use stable keys in the `side_effects` table, so concur
 
 Webhook outbox deliveries move to `dead_letter` after ten failed dispatch attempts. The scheduled sweeper ignores dead-letter rows; inspect the saved error and attempts before manually re-queuing one. The database ledger narrows duplicate risk, but a crash after an email provider accepts a message and before the ledger is marked complete is an external exactly-once boundary. Production systems should also use provider-side idempotency where supported.
 
-## Email templates
+## Email templates and abandoned checkout recovery
 
-React Email components live in `src/emails/templates.tsx`. Generate local HTML previews with `bun run email:preview`; the generated files are written to `email-previews/` and should not be committed. Purchase and admin messages are sent through the idempotent job flow. Refund updates send a notification keyed by payment intent and cumulative refunded amount. The abandoned-checkout template is intentionally not sent yet: M7 must first add an explicit consent field and a signed, expiring recovery URL.
+React Email components live in `src/emails/templates.tsx`. Generate local HTML previews with `bun run email:preview`; the generated files are written to `email-previews/` and should not be committed. Purchase, admin, refund, and opted-in recovery messages use the durable side-effect ledger.
+
+The checkout form includes an unchecked, optional reminder-consent checkbox. The API defaults consent to false when omitted. Expired sessions are eligible for a single reminder only when consent was stored as true. Set `RECOVERY_TOKEN_SECRET` to a stable random secret of at least 32 characters. Recovery links are HMAC-signed, expire after 48 hours, and are stored as hashes. `GET /recover?token=...` validates the signature, expiry, stored hash, consent, and abandoned state before creating a brand-new Stripe Checkout Session. The token is consumed when the new session is attached to the purchase; the expired session is never reused. Keep the signing secret stable across deployments so existing links remain verifiable.
 
 ## Webhook events
 
