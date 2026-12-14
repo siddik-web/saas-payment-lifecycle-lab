@@ -10,7 +10,7 @@ import { getStripe, verifyStripeEvent } from "./lib/stripe";
 import { routeStripeEvent } from "./lib/webhook-routing";
 import { dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "./lib/webhook-outbox";
 import { inngest } from "./jobs/client";
-import { completePurchase, dispatchPendingWebhookOutbox, expireCheckout, processRefund } from "./jobs/functions";
+import { completePurchase, dispatchPendingWebhookOutboxJob, expireCheckout, processRefund } from "./jobs/functions";
 
 const app = new Hono();
 const port = Number(process.env.PORT ?? 3000);
