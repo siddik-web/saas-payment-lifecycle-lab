@@ -121,6 +121,7 @@ export const refundAudits = pgTable("refund_audits", {
 
 export type User = typeof users.$inferSelect;
 export type Purchase = typeof purchases.$inferSelect;
+export type Subscription = typeof subscriptions.$inferSelect;
 
 
 export const usageCounters = pgTable("usage_counters", {
