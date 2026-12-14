@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type Stripe from "stripe";
 import { eq } from "drizzle-orm";
-import { purchases, stripeEvents, users, webhookOutbox } from "../src/db/schema";
+import { purchases, sideEffects, stripeEvents, users, webhookOutbox } from "../src/db/schema";
 import { dispatchPendingWebhookOutbox, dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "../src/lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../src/lib/purchase-state";
+import { runIdempotentSideEffect } from "../src/lib/side-effects";
 import type { RoutedWebhookEvent } from "../src/lib/webhook-routing";
 
 const databaseEnabled = Boolean(process.env.DATABASE_URL);
@@ -19,6 +20,7 @@ describe.skipIf(!databaseEnabled)("webhook outbox PostgreSQL integration", () =>
   });
 
   beforeEach(async () => {
+    await database.delete(sideEffects);
     await database.delete(webhookOutbox);
     await database.delete(stripeEvents);
     await database.delete(purchases);
@@ -147,4 +149,47 @@ describe.skipIf(!databaseEnabled)("webhook outbox PostgreSQL integration", () =>
     expect(purchase?.status).toBe("completed");
     expect(purchase?.accessGranted).toBe(true);
   });
+  it("runs a completed side effect only once across concurrent retries", async () => {
+    let executions = 0;
+    const perform = async () => {
+      executions += 1;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    };
+    const results = await Promise.all(Array.from({ length: 6 }, () =>
+      runIdempotentSideEffect(database, "email:purchase-123", "purchase_email", perform),
+    ));
+    expect(executions).toBe(1);
+    expect(results.filter((result) => result.status === "completed" && !result.replayed)).toHaveLength(1);
+    expect(results.filter((result) => result.status === "in_progress")).toHaveLength(5);
+  });
+
+  it("allows a failed side effect to retry with the same idempotency key", async () => {
+    await expect(runIdempotentSideEffect(
+      database, "email:retry-123", "purchase_email",
+      async () => { throw new Error("temporary provider failure"); },
+    )).rejects.toThrow("temporary provider failure");
+    let retried = 0;
+    const result = await runIdempotentSideEffect(
+      database, "email:retry-123", "purchase_email",
+      async () => { retried += 1; },
+    );
+    expect(retried).toBe(1);
+    expect(result).toMatchObject({ status: "completed", replayed: false });
+  });
+
+  it("moves a webhook outbox item to dead letter after ten failed dispatch attempts", async () => {
+    const stripeEvent = event("evt_dead_letter");
+    const entry = await persistVerifiedStripeEvent(database, stripeEvent, routed(stripeEvent.id));
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await dispatchWebhookOutboxEntry(database, entry!.id,
+        async () => { throw new Error("queue unavailable"); },
+        new Date(Date.now() + attempt * 1000));
+    }
+    const [saved] = await database.select().from(webhookOutbox).where(eq(webhookOutbox.id, entry!.id));
+    expect(saved?.status).toBe("dead_letter");
+    expect(saved?.attempts).toBe(10);
+    const summary = await dispatchPendingWebhookOutbox(database, async () => undefined);
+    expect(summary.scanned).toBe(0);
+  });
+
 });
