@@ -1,0 +1,46 @@
+import {
+  boolean,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/pg-core";
+
+export const users = pgTable("users", {
+  id: text("id").primaryKey(),
+  email: varchar("email", { length: 255 }).notNull().unique(),
+  name: text("name"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const purchases = pgTable("purchases", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id),
+  email: varchar("email", { length: 255 }).notNull(),
+  stripeCheckoutSessionId: text("stripe_checkout_session_id").unique(),
+  stripeCustomerId: text("stripe_customer_id"),
+  stripePaymentIntentId: text("stripe_payment_intent_id"),
+  stripePriceId: text("stripe_price_id").notNull(),
+  status: varchar("status", { length: 32 }).notNull().default("pending"),
+  amount: integer("amount").notNull().default(0),
+  amountRefunded: integer("amount_refunded").notNull().default(0),
+  currency: varchar("currency", { length: 3 }).notNull().default("usd"),
+  accessGranted: boolean("access_granted").notNull().default(false),
+  purchasedAt: timestamp("purchased_at"),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => ({
+  paymentIntentUnique: uniqueIndex("purchases_payment_intent_unique").on(table.stripePaymentIntentId),
+}));
+
+export const stripeEvents = pgTable("stripe_events", {
+  id: text("id").primaryKey(),
+  type: text("type").notNull(),
+  processedAt: timestamp("processed_at").notNull().defaultNow(),
+});
+
+export type User = typeof users.$inferSelect;
+export type Purchase = typeof purchases.$inferSelect;
