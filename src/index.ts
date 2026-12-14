@@ -2,12 +2,13 @@ import "dotenv/config";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { purchases, stripeEvents, users, webhookOutbox } from "./db/schema";
+import { purchases, users } from "./db/schema";
 import { getStripe, verifyStripeEvent } from "./lib/stripe";
 import { routeStripeEvent } from "./lib/webhook-routing";
+import { dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "./lib/webhook-outbox";
 import { inngest } from "./jobs/client";
 import { completePurchase, dispatchPendingWebhookOutbox, expireCheckout, processRefund } from "./jobs/functions";
 
@@ -84,65 +85,29 @@ app.post("/api/webhooks/stripe", async (c) => {
   }
 
   const routed = routeStripeEvent(event);
-  const outboxEntry = await db.transaction(async (tx) => {
-    const [newEvent] = await tx.insert(stripeEvents)
-      .values({ id: event.id, type: event.type })
-      .onConflictDoNothing()
-      .returning({ id: stripeEvents.id });
+  const outboxEntry = await persistVerifiedStripeEvent(db, event, routed);
 
-    if (!newEvent) {
-      return tx.query.webhookOutbox.findFirst({
-        where: eq(webhookOutbox.stripeEventId, event.id),
-      });
-    }
-
-    const [created] = await tx.insert(webhookOutbox).values({
-      id: crypto.randomUUID(),
-      stripeEventId: event.id,
-      eventType: event.type,
-      payload: routed ? { name: routed.name, data: routed.data } : {},
-      status: routed ? "pending" : "dispatched",
-      dispatchedAt: routed ? null : new Date(),
-    }).returning();
-
-    return created;
-  });
-
-  // An event already dispatched is a safe duplicate. Pending entries are retried
-  // from the durable outbox when Stripe redelivers after a transient queue failure.
   if (!outboxEntry || outboxEntry.status === "dispatched") {
     return c.json({ received: true, duplicate: true });
   }
 
-  try {
-    const payload = outboxEntry.payload as {
-      name: "payment/checkout.completed" | "stripe/checkout.expired" | "stripe/refund.updated";
-      data: Record<string, string | number>;
-    };
+  const dispatch = await dispatchWebhookOutboxEntry(
+    db,
+    outboxEntry.id,
+    (queuedEvent) => inngest.send(queuedEvent),
+  );
 
-    await inngest.send({
-      id: outboxEntry.stripeEventId,
-      name: payload.name,
-      data: payload.data,
-    });
+  if (!dispatch.claimed) {
+    // Another request or the scheduled worker owns the active dispatch lease.
+    return c.json({ received: true, duplicate: true });
+  }
 
-    await db.update(webhookOutbox).set({
-      status: "dispatched",
-      dispatchedAt: new Date(),
-      attempts: outboxEntry.attempts + 1,
-      lastError: null,
-    }).where(eq(webhookOutbox.id, outboxEntry.id));
-
-    return c.json({ received: true });
-  } catch (error) {
-    await db.update(webhookOutbox).set({
-      attempts: outboxEntry.attempts + 1,
-      lastError: error instanceof Error ? error.message.slice(0, 1000) : "Unknown queue error",
-    }).where(eq(webhookOutbox.id, outboxEntry.id));
-
-    console.error("Webhook outbox dispatch failed", error);
+  if (!dispatch.dispatched) {
+    console.error("Webhook outbox dispatch failed", dispatch.error);
     return c.json({ error: "Webhook queued for retry" }, 500);
   }
+
+  return c.json({ received: true });
 });
 
 app.on(["GET", "POST", "PUT"], "/api/inngest", (c) => {
