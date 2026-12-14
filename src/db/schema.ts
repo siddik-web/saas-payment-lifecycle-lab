@@ -57,5 +57,18 @@ export const webhookOutbox = pgTable("webhook_outbox", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+
+export const sideEffects = pgTable("side_effects", {
+  id: text("id").primaryKey(),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  kind: varchar("kind", { length: 64 }).notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("processing"),
+  lockedAt: timestamp("locked_at"),
+  attempts: integer("attempts").notNull().default(1),
+  completedAt: timestamp("completed_at"),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export type User = typeof users.$inferSelect;
 export type Purchase = typeof purchases.$inferSelect;
