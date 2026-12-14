@@ -206,7 +206,7 @@ app.post("/api/subscriptions/checkout", async (c) => {
     cancel_url: `${appUrl}/account?subscription=cancelled`,
     metadata: { userId: user.id },
     subscription_data: { metadata: { userId: user.id } },
-  }, { idempotencyKey: `subscription-checkout-${user.id}-${crypto.randomUUID()}` });
+  }, { idempotencyKey: `subscription-checkout-${user.id}-${idempotencyKey}` });
   return c.json({ url: session.url });
 });
 
@@ -223,6 +223,8 @@ app.post("/api/billing/portal", async (c) => {
   });
   return c.json({ url: portal.url });
 });
+
+app.get("/login", (c) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><body style="font:16px system-ui;max-width:520px;margin:10vh auto;padding:24px"><h1>Sign in to your account</h1><p>We will email you a one-time sign-in link. No password required.</p><form id="login"><label>Email address</label><input name="email" type="email" required maxlength="255" style="display:block;width:100%;padding:12px;margin:12px 0"><button>Send sign-in link</button></form><p id="status" aria-live="polite"></p><script>document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/auth/request-link',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:new FormData(e.target).get('email')})});const d=await r.json();document.querySelector('#status').textContent=r.ok?d.message:(d.error||'Unable to send link')};</script></body></html>`));
 
 app.get("/account", (c) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your account</title><body style="font:16px system-ui;max-width:680px;margin:8vh auto;padding:24px"><h1>Your account</h1><p id="status">Loading account…</p><pre id="data"></pre><button id="portal">Manage billing</button> <button id="logout">Sign out</button><script>
 (async()=>{const r=await fetch('/api/account');if(r.status===401){location.href='/';return}const d=await r.json();document.querySelector('#status').textContent='Signed in as '+d.customer.email;document.querySelector('#data').textContent=JSON.stringify({purchases:d.purchases,subscriptions:d.subscriptions},null,2)})();
@@ -335,7 +337,7 @@ app.get("/recover", async (c) => {
   }
 });
 
-app.get("/success", (c) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment status</title><body style="font:16px system-ui;max-width:620px;margin:10vh auto;padding:24px"><h1>Thanks for checking out!</h1><p>Your payment is being verified by the server. This page alone does not confirm payment or grant access.</p><p>Refresh your purchase status through the authenticated account flow in a future exercise.</p><a href="/">Back to demo</a></body></html>`));
+app.get("/success", (c) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment status</title><body style="font:16px system-ui;max-width:620px;margin:10vh auto;padding:24px"><h1>Thanks for checking out!</h1><p>Your payment is being verified by the server. This page alone does not confirm payment or grant access.</p><p>Refresh your purchase status through the authenticated account flow in a future exercise.</p><a href="/login">Sign in</a> · <a href="/">Back to demo</a></body></html>`));
 
 
 app.post("/api/admin/refunds", async (c) => {
