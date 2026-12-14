@@ -49,6 +49,13 @@ export function routeStripeEvent(event: Stripe.Event): RoutedWebhookEvent | null
     };
   }
 
+  if (event.type === "invoice.payment_failed" || event.type === "invoice.payment_succeeded") {
+    const invoice = event.data.object as Stripe.Invoice;
+    const subscriptionId = typeof invoice.subscription === "string" ? invoice.subscription : invoice.subscription?.id;
+    if (!subscriptionId) return null;
+    return { id: event.id, name: "stripe/subscription.sync", data: { subscriptionId, stripeEventId: event.id } };
+  }
+
   if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
     const subscription = event.data.object as Stripe.Subscription;
     return { id: event.id, name: "stripe/subscription.sync", data: { subscriptionId: subscription.id, stripeEventId: event.id } };
