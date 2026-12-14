@@ -102,6 +102,14 @@ See [docs/CUSTOMER-ACCOUNTS.md](docs/CUSTOMER-ACCOUNTS.md) for setup and test st
 
 Set `STRIPE_SUBSCRIPTION_PRICE_ID` to a recurring test Price to enable `POST /api/subscriptions/checkout` (requires an authenticated customer and `Idempotency-Key`). Configure Stripe Customer Portal in the Dashboard; `POST /api/billing/portal` creates a customer-scoped portal session. Subscription created/updated/deleted webhooks flow through the durable outbox and an Inngest job that retrieves current Stripe state and upserts the local subscription record.
 
+## Entitlements and feature access (M10)
+
+The configured STRIPE_SUBSCRIPTION_PRICE_ID is the Pro plan Price. GET /api/entitlements returns the authenticated customer's plan and feature flags. A subscription grants Pro only when its Stripe-synced status is active or trialing, its Price matches the configured Pro Price, and its paid-through period has not ended. A scheduled cancellation retains access until period end; canceled, past-due, unpaid, incomplete, expired, or unknown-price subscriptions receive Free entitlements. Invoice payment success/failure events enqueue a fresh Stripe subscription retrieval so access follows the latest provider state.
+
+Free accounts receive 3 monthly usage units; Pro accounts receive 1,000. POST /api/usage/monthly_exports/consume reserves one unit for a basic export. POST /api/features/advanced-exports/use additionally requires the Pro feature flag. Counters use UTC calendar months and a conditional PostgreSQL upsert, so concurrent requests cannot exceed the configured limit. Usage is reserved before the caller performs the export; callers should consider a release/refund flow if the operation fails.
+
+Entitlements are read from PostgreSQL on each request rather than cached in process. This favors prompt revocation and avoids stale premium access after cancellation or failed payment. Add distributed caching later only with webhook-driven invalidation and a bounded TTL.
+
 ## Webhook events
 
 Configure these events in Stripe test mode:
@@ -112,6 +120,8 @@ Configure these events in Stripe test mode:
 - `customer.subscription.created`
 - `customer.subscription.updated`
 - `customer.subscription.deleted`
+- `invoice.payment_succeeded`
+- `invoice.payment_failed`
 
 The implementation also records processed Stripe event IDs to make webhook retries safe.
 
