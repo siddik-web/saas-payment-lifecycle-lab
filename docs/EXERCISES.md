@@ -67,7 +67,8 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 - [x] Add UTC monthly usage counters with atomic database reservations and Free/Pro quotas.
 - [x] Refresh subscription state after invoice payment success/failure events.
 - [x] Add unit coverage for plan policy, expiry, downgrade, and invoice webhook routing.
-- [ ] Add PostgreSQL concurrency tests for usage limits and validate against real Stripe test subscriptions.
+- [x] Add PostgreSQL concurrency tests proving the monthly quota cannot be exceeded by concurrent requests.
+- [ ] Validate subscription activation, payment failure, and cancellation with real Stripe test-mode subscriptions.
 - [ ] Add distributed caching only with a revocation-safe invalidation strategy.
 
 ## Discussion prompts
