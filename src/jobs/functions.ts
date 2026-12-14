@@ -1,9 +1,10 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { inngest } from "./client";
 import { db } from "../db";
 import { purchases } from "../db/schema";
+import { createRecoveryToken, hashRecoveryToken } from "../lib/recovery";
 import { getStripe } from "../lib/stripe";
-import { adminPurchaseEmailHtml, purchaseEmailHtml, refundEmailHtml, sendEmail } from "../lib/email";
+import { abandonedCheckoutEmailHtml, adminPurchaseEmailHtml, purchaseEmailHtml, refundEmailHtml, sendEmail } from "../lib/email";
 import { getRefundStatus, mergeRefundedAmount, shouldRevokeAccess } from "../lib/refunds";
 import { dispatchPendingWebhookOutbox } from "../lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../lib/purchase-state";
@@ -135,7 +136,81 @@ export const expireCheckout = inngest.createFunction(
     await step.run("mark-checkout-abandoned", async () => {
       await markCheckoutAbandoned(db, sessionId);
     });
-    return { sessionId, recoveryEmail: "TODO: implement opt-in recovery email" };
+
+    const recovery = await step.run("prepare-opt-in-recovery-email", async () => {
+      const purchase = await db.query.purchases.findFirst({
+        where: eq(purchases.stripeCheckoutSessionId, sessionId),
+      });
+      if (!purchase || purchase.status !== "abandoned" || !purchase.recoveryConsent) {
+        return null;
+      }
+
+      const secret = process.env.RECOVERY_TOKEN_SECRET ?? "";
+      if (secret.length < 32) {
+        throw new Error("RECOVERY_TOKEN_SECRET must contain at least 32 characters to send recovery emails");
+      }
+
+      // Reconstruct an existing token deterministically after retries; never rotate a live link.
+      if (purchase.recoveryTokenHash && purchase.recoveryTokenExpiresAt &&
+          purchase.recoveryTokenExpiresAt.getTime() > Date.now()) {
+        const expiresAtSeconds = Math.floor(purchase.recoveryTokenExpiresAt.getTime() / 1000);
+        const existing = createRecoveryToken(purchase.id, secret, Math.floor(Date.now() / 1000), expiresAtSeconds);
+        if (hashRecoveryToken(existing.token) === purchase.recoveryTokenHash) {
+          return { email: purchase.email, url: `${process.env.APP_URL ?? "http://localhost:3000"}/recover?token=${encodeURIComponent(existing.token)}` };
+        }
+        throw new Error("Stored recovery token does not match the signed token");
+      }
+
+      const created = createRecoveryToken(purchase.id, secret);
+      const [stored] = await db.update(purchases).set({
+        recoveryTokenHash: hashRecoveryToken(created.token),
+        recoveryTokenExpiresAt: created.expiresAt,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(purchases.id, purchase.id),
+        eq(purchases.status, "abandoned"),
+        eq(purchases.recoveryConsent, true),
+        isNull(purchases.recoveryTokenHash),
+      )).returning({ id: purchases.id });
+
+      if (!stored) {
+        const latest = await db.query.purchases.findFirst({ where: eq(purchases.id, purchase.id) });
+        if (!latest?.recoveryTokenHash || !latest.recoveryTokenExpiresAt ||
+            latest.recoveryTokenExpiresAt.getTime() <= Date.now()) return null;
+        const existing = createRecoveryToken(
+          latest.id,
+          secret,
+          Math.floor(Date.now() / 1000),
+          Math.floor(latest.recoveryTokenExpiresAt.getTime() / 1000),
+        );
+        if (hashRecoveryToken(existing.token) !== latest.recoveryTokenHash) {
+          throw new Error("Stored recovery token does not match the signed token");
+        }
+        return { email: latest.email, url: `${process.env.APP_URL ?? "http://localhost:3000"}/recover?token=${encodeURIComponent(existing.token)}` };
+      }
+
+      return {
+        email: purchase.email,
+        url: `${process.env.APP_URL ?? "http://localhost:3000"}/recover?token=${encodeURIComponent(created.token)}`,
+      };
+    });
+
+    if (recovery) {
+      await step.run("send-opt-in-recovery-email", async () => {
+        await runIdempotentSideEffect(
+          db,
+          "abandoned-checkout-recovery:" + sessionId,
+          "abandoned_checkout_recovery_email",
+          () => sendEmail({
+            to: recovery.email,
+            subject: "Your checkout link is ready",
+            html: abandonedCheckoutEmailHtml(recovery.url),
+          }),
+        );
+      });
+    }
+
+    return { sessionId, recoveryEmailSent: Boolean(recovery) };
   },
 );
 
