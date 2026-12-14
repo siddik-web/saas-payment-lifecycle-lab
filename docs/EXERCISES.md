@@ -60,6 +60,16 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 - [x] Sync subscription lifecycle webhooks through the durable outbox and Inngest.
 - [ ] Add CSRF/Origin protection, expired-session cleanup, and shared distributed rate limiting before public production use.
 
+## M10 — Entitlements and usage limits
+- [x] Resolve Free/Pro entitlements from the latest Stripe-synced subscription and configured recurring Price.
+- [x] Keep scheduled cancellations entitled through the paid period end; revoke access for canceled, unpaid, incomplete, and past-due states.
+- [x] Add authenticated entitlement and feature-gate endpoints.
+- [x] Add UTC monthly usage counters with atomic database reservations and Free/Pro quotas.
+- [x] Refresh subscription state after invoice payment success/failure events.
+- [x] Add unit coverage for plan policy, expiry, downgrade, and invoice webhook routing.
+- [ ] Add PostgreSQL concurrency tests for usage limits and validate against real Stripe test subscriptions.
+- [ ] Add distributed caching only with a revocation-safe invalidation strategy.
+
 ## Discussion prompts
 
 1. Why is a browser redirect insufficient proof of payment?
