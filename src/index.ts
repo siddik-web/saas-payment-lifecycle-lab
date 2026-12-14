@@ -3,12 +3,13 @@ import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { purchases, refundAudits, users } from "./db/schema";
 import { getStripe, verifyStripeEvent } from "./lib/stripe";
 import { validateRefundRequest } from "./lib/refunds";
+import { hashRecoveryToken, verifyRecoveryToken } from "./lib/recovery";
 import { routeStripeEvent } from "./lib/webhook-routing";
 import { dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "./lib/webhook-outbox";
 import { inngest } from "./jobs/client";
@@ -69,6 +70,59 @@ app.post("/api/checkout", async (c) => {
     await db.delete(purchases).where(eq(purchases.id, purchaseId));
     console.error("Checkout creation failed", error);
     return c.json({ error: "Could not create checkout session" }, 502);
+  }
+});
+
+
+app.get("/recover", async (c) => {
+  const token = c.req.query("token") ?? "";
+  const secret = process.env.RECOVERY_TOKEN_SECRET ?? "";
+  const verified = verifyRecoveryToken(token, secret);
+  if (!verified) return c.text("This checkout recovery link is invalid or has expired.", 410);
+
+  const tokenHash = hashRecoveryToken(token);
+  const purchase = await db.query.purchases.findFirst({
+    where: and(
+      eq(purchases.id, verified.purchaseId),
+      eq(purchases.status, "abandoned"),
+      eq(purchases.recoveryConsent, true),
+      eq(purchases.recoveryTokenHash, tokenHash),
+      gt(purchases.recoveryTokenExpiresAt, new Date()),
+    ),
+  });
+  if (!purchase) return c.text("This checkout recovery link has already been used or is no longer available.", 410);
+
+  try {
+    // A new Checkout Session is created; the expired Stripe Session is never reused.
+    const session = await getStripe().checkout.sessions.create({
+      mode: "payment",
+      line_items: [{ price: purchase.stripePriceId, quantity: 1 }],
+      customer_email: purchase.email,
+      success_url: `${appUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appUrl}/?checkout=cancelled`,
+      metadata: { purchaseId: purchase.id, userId: purchase.userId, recovery: "true" },
+      allow_promotion_codes: true,
+    }, { idempotencyKey: `recovery-${tokenHash}` });
+
+    const [claimed] = await db.update(purchases).set({
+      status: "pending",
+      stripeCheckoutSessionId: session.id,
+      recoveryTokenHash: null,
+      recoveryTokenExpiresAt: null,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      updatedAt: new Date(),
+    }).where(and(
+      eq(purchases.id, purchase.id),
+      eq(purchases.status, "abandoned"),
+      eq(purchases.recoveryTokenHash, tokenHash),
+      gt(purchases.recoveryTokenExpiresAt, new Date()),
+    )).returning({ id: purchases.id });
+
+    if (!claimed) return c.text("This checkout recovery link has already been used.", 410);
+    return c.redirect(session.url!, 303);
+  } catch (error) {
+    console.error("Checkout recovery failed", error);
+    return c.text("We could not restart checkout. Please contact support.", 502);
   }
 });
 
