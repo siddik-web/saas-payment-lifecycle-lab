@@ -1,6 +1,7 @@
 import {
   boolean,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -40,6 +41,19 @@ export const stripeEvents = pgTable("stripe_events", {
   id: text("id").primaryKey(),
   type: text("type").notNull(),
   processedAt: timestamp("processed_at").notNull().defaultNow(),
+});
+
+
+export const webhookOutbox = pgTable("webhook_outbox", {
+  id: text("id").primaryKey(),
+  stripeEventId: text("stripe_event_id").notNull().unique().references(() => stripeEvents.id),
+  eventType: text("event_type").notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  dispatchedAt: timestamp("dispatched_at"),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export type User = typeof users.$inferSelect;
