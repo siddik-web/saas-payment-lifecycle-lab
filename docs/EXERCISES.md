@@ -37,8 +37,8 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 ## M6 — Refunds
 - [x] Distinguish partial and full refunds.
 - [x] Revoke the demo entitlement only for full refunds.
-- [ ] Add an admin-only refund endpoint with authorization and audit logs.
-- [ ] Test multiple partial refunds that eventually total a full refund.
+- [x] Add an admin-only refund endpoint with bearer-token authorization, idempotency keys, purchase-row locking, and refund audit logs.
+- [x] Test multiple partial refunds that eventually total a full refund, plus out-of-order webhook totals and over-refund validation.
 
 ## M7 — Recovery
 - [x] Mark expired checkout sessions as abandoned.
