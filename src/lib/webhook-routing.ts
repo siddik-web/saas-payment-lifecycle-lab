@@ -2,7 +2,7 @@ import type Stripe from "stripe";
 
 export type RoutedWebhookEvent = {
   id: string;
-  name: "payment/checkout.completed" | "stripe/checkout.expired" | "stripe/refund.updated";
+  name: "payment/checkout.completed" | "stripe/checkout.expired" | "stripe/refund.updated" | "stripe/subscription.sync";
   data: Record<string, string | number>;
 };
 
@@ -49,5 +49,5 @@ export function routeStripeEvent(event: Stripe.Event): RoutedWebhookEvent | null
     };
   }
 
-  return null;
+  if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {\n    const subscription = event.data.object as Stripe.Subscription;\n    return { id: event.id, name: "stripe/subscription.sync", data: { subscriptionId: subscription.id, stripeEventId: event.id } };\n  }\n\n  return null;
 }
