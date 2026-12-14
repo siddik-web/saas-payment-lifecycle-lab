@@ -46,11 +46,11 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 - [x] Use a signed 48-hour, single-use recovery link; validate its stored hash and create a fresh Stripe Checkout Session.
 
 ## M8 — Production hardening
-- [ ] Add structured logs and request IDs.
-- [ ] Add rate limiting, CSRF strategy, and authentication.
+- [x] Add structured JSON logs and request IDs.
+- [x] Add per-IP rate limiting and document CSRF/authentication boundaries; production identity-provider integration remains deployment-specific.
 - [x] Run CI with PostgreSQL schema setup, typecheck, unit tests, and database integration tests.
-- [ ] Add reconciliation for Stripe payments missing locally.
-- [ ] Add monitoring and deployment documentation.
+- [x] Add scheduled Stripe reconciliation for paid pending sessions and missing local purchase alerts.
+- [x] Add liveness/readiness probes, authenticated process metrics, alert guidance, and deployment runbook.
 
 ## Discussion prompts
 
