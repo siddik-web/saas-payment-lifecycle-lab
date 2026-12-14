@@ -4,7 +4,7 @@ import { db } from "../db";
 import { purchases } from "../db/schema";
 import { getStripe } from "../lib/stripe";
 import { adminPurchaseEmailHtml, purchaseEmailHtml, refundEmailHtml, sendEmail } from "../lib/email";
-import { getRefundStatus, shouldRevokeAccess } from "../lib/refunds";
+import { getRefundStatus, mergeRefundedAmount, shouldRevokeAccess } from "../lib/refunds";
 import { dispatchPendingWebhookOutbox } from "../lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../lib/purchase-state";
 import { runIdempotentSideEffect } from "../lib/side-effects";
@@ -90,29 +90,43 @@ export const processRefund = inngest.createFunction(
     const refundStatus = getRefundStatus(amountRefunded, originalAmount);
     const revokeAccess = shouldRevokeAccess(refundStatus);
 
-    await step.run("update-refund-state", async () => {
-      const [purchase] = await db.update(purchases).set({
-        status: refundStatus,
-        amountRefunded,
-        accessGranted: !revokeAccess,
-        updatedAt: new Date(),
-      }).where(eq(purchases.stripePaymentIntentId, paymentIntentId))
-        .returning({ email: purchases.email, currency: purchases.currency });
-      if (!purchase) return;
+    const updatedPurchase = await step.run("update-refund-state", async () => {
+      return db.transaction(async (tx) => {
+        const [current] = await tx.select().from(purchases)
+          .where(eq(purchases.stripePaymentIntentId, paymentIntentId)).for("update");
+        if (!current) return null;
 
-      await runIdempotentSideEffect(
-        db,
-        "refund-notification:" + paymentIntentId + ":" + amountRefunded,
-        "refund_notification",
-        () => sendEmail({
-          to: purchase.email,
-          subject: revokeAccess ? "Your Payment Lab payment was refunded" : "Your Payment Lab refund was updated",
-          html: refundEmailHtml(amountRefunded, purchase.currency, revokeAccess),
-        }),
-      );
+        const effectiveAmount = mergeRefundedAmount(current.amountRefunded, amountRefunded, current.amount);
+        const effectiveStatus = getRefundStatus(effectiveAmount, current.amount);
+        const fullRefund = shouldRevokeAccess(effectiveStatus);
+        const [updated] = await tx.update(purchases).set({
+          status: effectiveStatus,
+          amountRefunded: effectiveAmount,
+          accessGranted: fullRefund ? false : current.accessGranted,
+          updatedAt: new Date(),
+        }).where(eq(purchases.id, current.id))
+          .returning({ email: purchases.email, currency: purchases.currency, amountRefunded: purchases.amountRefunded });
+        return updated ?? null;
+      });
     });
 
-    return { fullRefund: revokeAccess };
+    if (updatedPurchase) {
+      const fullRefund = updatedPurchase.amountRefunded === originalAmount;
+      await step.run("send-refund-notification", async () => {
+        await runIdempotentSideEffect(
+          db,
+          "refund-notification:" + paymentIntentId + ":" + updatedPurchase.amountRefunded,
+          "refund_notification",
+          () => sendEmail({
+            to: updatedPurchase.email,
+            subject: fullRefund ? "Your Payment Lab payment was refunded" : "Your Payment Lab refund was updated",
+            html: refundEmailHtml(updatedPurchase.amountRefunded, updatedPurchase.currency, fullRefund),
+          }),
+        );
+      });
+    }
+
+    return { fullRefund: updatedPurchase?.amountRefunded === originalAmount };
   },
 );
 
