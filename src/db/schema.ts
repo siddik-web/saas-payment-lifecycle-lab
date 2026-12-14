@@ -50,6 +50,7 @@ export const webhookOutbox = pgTable("webhook_outbox", {
   eventType: text("event_type").notNull(),
   payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
   status: varchar("status", { length: 16 }).notNull().default("pending"),
+  lockedAt: timestamp("locked_at"),
   attempts: integer("attempts").notNull().default(0),
   dispatchedAt: timestamp("dispatched_at"),
   lastError: text("last_error"),
