@@ -31,8 +31,8 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 ## M5 — Emails
 - [x] Add Resend integration with local dry-run behavior.
 - [x] Add a basic purchase confirmation template.
-- [ ] Add React Email components and preview scripts.
-- [ ] Add admin, refund, and abandoned-checkout templates.
+- [x] Add React Email components and a local HTML preview script.
+- [x] Add admin, refund, and abandoned-checkout templates; send admin/refund messages through durable jobs. (Recovery sending remains gated on M7 consent.)
 
 ## M6 — Refunds
 - [x] Distinguish partial and full refunds.
