@@ -15,7 +15,7 @@ import { completePurchase, dispatchPendingWebhookOutboxJob, expireCheckout, proc
 const app = new Hono();
 const port = Number(process.env.PORT ?? 3000);
 const appUrl = process.env.APP_URL ?? `http://localhost:${port}`;
-const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutbox];
+const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutboxJob];
 
 app.get("/health", (c) => c.json({ ok: true, service: "saas-payment-lifecycle-lab" }));
 
