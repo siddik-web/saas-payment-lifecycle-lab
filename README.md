@@ -11,7 +11,7 @@ A hands-on TypeScript/Bun practice project for learning the complete one-time Sa
 - Verify Stripe webhook signatures against the **raw request body**.
 - Keep webhook handlers thin and enqueue durable work.
 - Make event processing idempotent using Stripe event IDs and unique constraints.
-- Send customer/admin notifications through independently retryable jobs.
+- Render customer, admin, refund, and opt-in recovery notifications with reusable React Email templates.
 - Distinguish partial refunds from full refunds.
 - Recover abandoned checkout sessions.
 - Test the integration locally with Stripe CLI and Inngest Dev Server.
@@ -38,7 +38,7 @@ A hands-on TypeScript/Bun practice project for learning the complete one-time Sa
 9. Copy the webhook signing secret printed by Stripe CLI into `STRIPE_WEBHOOK_SECRET`.
 10. Seed the test product: `bun run seed`
 
-Open `http://localhost:3000` for the small checkout demo.
+Open `http://localhost:3000` for the small checkout demo. Run `bun run email:preview` to generate sample HTML files in `email-previews/`.
 
 ## Environment
 
@@ -75,6 +75,10 @@ See [.env.example](.env.example). Never commit your real `.env` file.
 Purchase and admin emails use stable keys in the `side_effects` table, so concurrent Inngest retries cannot start the same notification twice. Failed effects can be retried, and abandoned processing leases can be reclaimed after ten minutes.
 
 Webhook outbox deliveries move to `dead_letter` after ten failed dispatch attempts. The scheduled sweeper ignores dead-letter rows; inspect the saved error and attempts before manually re-queuing one. The database ledger narrows duplicate risk, but a crash after an email provider accepts a message and before the ledger is marked complete is an external exactly-once boundary. Production systems should also use provider-side idempotency where supported.
+
+## Email templates
+
+React Email components live in `src/emails/templates.tsx`. Generate local HTML previews with `bun run email:preview`; the generated files are written to `email-previews/` and should not be committed. Purchase and admin messages are sent through the idempotent job flow. Refund updates send a notification keyed by payment intent and cumulative refunded amount. The abandoned-checkout template is intentionally not sent yet: M7 must first add an explicit consent field and a signed, expiring recovery URL.
 
 ## Webhook events
 
