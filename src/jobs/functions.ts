@@ -3,7 +3,7 @@ import { inngest } from "./client";
 import { db } from "../db";
 import { purchases } from "../db/schema";
 import { getStripe } from "../lib/stripe";
-import { purchaseEmailHtml, sendEmail } from "../lib/email";
+import { adminPurchaseEmailHtml, purchaseEmailHtml, refundEmailHtml, sendEmail } from "../lib/email";
 import { getRefundStatus, shouldRevokeAccess } from "../lib/refunds";
 import { dispatchPendingWebhookOutbox } from "../lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../lib/purchase-state";
@@ -70,7 +70,7 @@ export const completePurchase = inngest.createFunction(
           () => sendEmail({
             to: adminEmail,
             subject: "New Payment Lab purchase",
-            html: `<p>New purchase received: ${session.amount} ${session.currency.toUpperCase()}.</p>`,
+            html: adminPurchaseEmailHtml(session.email ?? "Unavailable", session.amount, session.currency, session.id),
           }),
         );
       });
@@ -91,12 +91,25 @@ export const processRefund = inngest.createFunction(
     const revokeAccess = shouldRevokeAccess(refundStatus);
 
     await step.run("update-refund-state", async () => {
-      await db.update(purchases).set({
+      const [purchase] = await db.update(purchases).set({
         status: refundStatus,
         amountRefunded,
         accessGranted: !revokeAccess,
         updatedAt: new Date(),
-      }).where(eq(purchases.stripePaymentIntentId, paymentIntentId));
+      }).where(eq(purchases.stripePaymentIntentId, paymentIntentId))
+        .returning({ email: purchases.email, currency: purchases.currency });
+      if (!purchase) return;
+
+      await runIdempotentSideEffect(
+        db,
+        "refund-notification:" + paymentIntentId + ":" + amountRefunded,
+        "refund_notification",
+        () => sendEmail({
+          to: purchase.email,
+          subject: revokeAccess ? "Your Payment Lab payment was refunded" : "Your Payment Lab refund was updated",
+          html: refundEmailHtml(amountRefunded, purchase.currency, revokeAccess),
+        }),
+      );
     });
 
     return { fullRefund: revokeAccess };
