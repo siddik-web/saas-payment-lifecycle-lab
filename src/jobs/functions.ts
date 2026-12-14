@@ -105,7 +105,7 @@ export const expireCheckout = inngest.createFunction(
 // A scheduled safety net for webhook deliveries that were persisted but could not
 // be sent to Inngest. Stripe redelivery remains useful, but is no longer required.
 export const dispatchPendingWebhookOutbox = inngest.createFunction(
-  { id: "dispatch-pending-webhook-outbox", retries: 2, triggers: [{ cron: "* * * * *" }] },
+  { id: "dispatch-pending-webhook-outbox", retries: 2, concurrency: { limit: 1 }, triggers: [{ cron: "* * * * *" }] },
   async ({ step }) => {
     return step.run("dispatch-pending-outbox-batch", async () => {
       const pending = await db.select().from(webhookOutbox)
