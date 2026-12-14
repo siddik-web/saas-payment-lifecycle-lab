@@ -96,6 +96,12 @@ React Email components live in `src/emails/templates.tsx`. Generate local HTML p
 
 The checkout form includes an unchecked, optional reminder-consent checkbox. The API defaults consent to false when omitted. Expired sessions are eligible for a single reminder only when consent was stored as true. Set `RECOVERY_TOKEN_SECRET` to a stable random secret of at least 32 characters. Recovery links are HMAC-signed, expire after 48 hours, and are stored as hashes. `GET /recover?token=...` validates the signature, expiry, stored hash, consent, and abandoned state before creating a brand-new Stripe Checkout Session. The token is consumed when the new session is attached to the purchase; the expired session is never reused. Keep the signing secret stable across deployments so existing links remain verifiable.
 
+## Customer accounts and subscriptions (M9)
+
+See [docs/CUSTOMER-ACCOUNTS.md](docs/CUSTOMER-ACCOUNTS.md) for setup and test steps. Customers can request a one-time passwordless sign-in link at `/login`; only token hashes are stored, links expire after 15 minutes, and sessions use revocable HttpOnly cookies. `GET /api/account` returns the authenticated customer's own purchases and subscriptions, and purchase lookup enforces ownership.
+
+Set `STRIPE_SUBSCRIPTION_PRICE_ID` to a recurring test Price to enable `POST /api/subscriptions/checkout` (requires an authenticated customer and `Idempotency-Key`). Configure Stripe Customer Portal in the Dashboard; `POST /api/billing/portal` creates a customer-scoped portal session. Subscription created/updated/deleted webhooks flow through the durable outbox and an Inngest job that retrieves current Stripe state and upserts the local subscription record.
+
 ## Webhook events
 
 Configure these events in Stripe test mode:
@@ -103,6 +109,9 @@ Configure these events in Stripe test mode:
 - `checkout.session.completed`
 - `checkout.session.expired`
 - `charge.refunded`
+- `customer.subscription.created`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
 
 The implementation also records processed Stripe event IDs to make webhook retries safe.
 
