@@ -9,6 +9,8 @@ import { getRefundStatus, mergeRefundedAmount, shouldRevokeAccess } from "../lib
 import { dispatchPendingWebhookOutbox } from "../lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../lib/purchase-state";
 import { runIdempotentSideEffect } from "../lib/side-effects";
+import { reconcileStripePayments } from "../lib/reconciliation";
+import { logger } from "../lib/logger";
 
 export const completePurchase = inngest.createFunction(
   { id: "complete-purchase", retries: 5 },
@@ -228,4 +230,17 @@ export const dispatchPendingWebhookOutboxJob = inngest.createFunction(
       );
     });
   },
+);
+
+
+export const reconcileStripePaymentsJob = inngest.createFunction(
+  { id: "reconcile-stripe-payments", retries: 2, concurrency: { limit: 1 } },
+  { cron: "*/15 * * * *" },
+  async ({ step }) => step.run("reconcile-recent-stripe-payments", async () => {
+    return reconcileStripePayments(
+      db,
+      getStripe(),
+      (event) => inngest.send(event),
+    );
+  }),
 );
