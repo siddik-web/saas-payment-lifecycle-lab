@@ -45,6 +45,10 @@ export function verifyRecoveryToken(
   return { purchaseId, expiresAt: new Date(expiresAtSeconds * 1000) };
 }
 
+export function shouldSendRecoveryEmail(consent: boolean, purchaseStatus: string): boolean {
+  return consent && purchaseStatus === "abandoned";
+}
+
 export function hashRecoveryToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
