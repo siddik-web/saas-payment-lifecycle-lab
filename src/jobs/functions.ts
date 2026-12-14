@@ -4,6 +4,7 @@ import { db } from "../db";
 import { purchases } from "../db/schema";
 import { getStripe } from "../lib/stripe";
 import { purchaseEmailHtml, sendEmail } from "../lib/email";
+import { getRefundStatus, shouldRevokeAccess } from "../lib/refunds";
 
 export const completePurchase = inngest.createFunction(
   { id: "complete-purchase", retries: 5, triggers: [{ event: "payment/checkout.completed" }] },
@@ -24,7 +25,7 @@ export const completePurchase = inngest.createFunction(
     });
 
     await step.run("mark-purchase-completed", async () => {
-      await db.update(purchases).set({
+      const [updated] = await db.update(purchases).set({
         status: "completed",
         stripeCustomerId: session.customerId,
         stripePaymentIntentId: session.paymentIntentId,
@@ -33,7 +34,11 @@ export const completePurchase = inngest.createFunction(
         accessGranted: true,
         purchasedAt: new Date(),
         updatedAt: new Date(),
-      }).where(eq(purchases.stripeCheckoutSessionId, session.id));
+      }).where(eq(purchases.stripeCheckoutSessionId, session.id)).returning({ id: purchases.id });
+
+      if (!updated) {
+        throw new Error("No purchase is linked to Stripe session " + session.id);
+      }
     });
 
     if (session.email) {
@@ -67,18 +72,19 @@ export const processRefund = inngest.createFunction(
     const { paymentIntentId, amountRefunded, originalAmount } = event.data as {
       paymentIntentId: string; amountRefunded: number; originalAmount: number;
     };
-    const fullRefund = amountRefunded >= originalAmount;
+    const refundStatus = getRefundStatus(amountRefunded, originalAmount);
+    const revokeAccess = shouldRevokeAccess(refundStatus);
 
     await step.run("update-refund-state", async () => {
       await db.update(purchases).set({
-        status: fullRefund ? "refunded" : "partially_refunded",
+        status: refundStatus,
         amountRefunded,
-        accessGranted: fullRefund ? false : true,
+        accessGranted: !revokeAccess,
         updatedAt: new Date(),
       }).where(eq(purchases.stripePaymentIntentId, paymentIntentId));
     });
 
-    return { fullRefund };
+    return { fullRefund: revokeAccess };
   },
 );
 
