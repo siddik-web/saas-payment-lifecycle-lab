@@ -66,9 +66,23 @@ See [.env.example](.env.example). Never commit your real `.env` file.
 5. The webhook atomically claims the outbox row with a five-minute lease, then dispatches it to Inngest using the Stripe event ID as the stable event ID. Failed sends return the row to pending; crashed workers leave a lease that can be reclaimed after expiry.
 6. A scheduled Inngest worker scans up to 50 pending or expired-lease rows every minute. Atomic database claims prevent the webhook handler and sweeper from dispatching the same row concurrently.
 7. An Inngest function retrieves the session from Stripe, verifies it is paid, completes the purchase, and sends emails.
-8. `charge.refunded` updates refund state; only a full refund revokes entitlement.
+8. `charge.refunded` updates refund state monotonically; only a cumulative full refund revokes entitlement.
 9. `checkout.session.expired` marks the purchase abandoned. Recovery email delivery remains a practice task.
 
+
+## Admin refunds (M6)
+
+Set `ADMIN_API_TOKEN` to a long random secret. `POST /api/admin/refunds` requires `Authorization: Bearer <ADMIN_API_TOKEN>` and a unique `Idempotency-Key` header (8–255 characters). The JSON body accepts `purchaseId`, optional `amount` in the currency's minor units, and an optional `reason` (maximum 500 characters). Omit `amount` to refund the entire remaining balance. Example:
+
+```bash
+curl -X POST http://localhost:3000/api/admin/refunds \
+  -H "Authorization: Bearer $ADMIN_API_TOKEN" \
+  -H "Idempotency-Key: refund-purchase-123-1" \
+  -H "Content-Type: application/json" \
+  -d '{"purchaseId":"purchase-123","amount":500,"reason":"Customer request"}'
+```
+
+Each request is reserved under a purchase-row lock and written to `refund_audits` before calling Stripe. Pending and successful audit entries count against the remaining refundable balance; Stripe receives a stable idempotency key. Repeated requests with the same key return the existing result rather than creating another refund. Stripe webhooks remain authoritative for the final cumulative refunded amount. Protect this endpoint behind a private network or proper admin identity provider in production; the shared bearer token is a learning-project guard, not a replacement for user authentication, authorization, rotation, and audit monitoring.
 
 ## Durable side effects and recovery
 
