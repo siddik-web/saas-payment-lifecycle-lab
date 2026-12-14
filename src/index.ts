@@ -9,12 +9,12 @@ import { purchases, stripeEvents, users, webhookOutbox } from "./db/schema";
 import { getStripe, verifyStripeEvent } from "./lib/stripe";
 import { routeStripeEvent } from "./lib/webhook-routing";
 import { inngest } from "./jobs/client";
-import { completePurchase, expireCheckout, processRefund } from "./jobs/functions";
+import { completePurchase, dispatchPendingWebhookOutbox, expireCheckout, processRefund } from "./jobs/functions";
 
 const app = new Hono();
 const port = Number(process.env.PORT ?? 3000);
 const appUrl = process.env.APP_URL ?? `http://localhost:${port}`;
-const functions = [completePurchase, expireCheckout, processRefund];
+const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutbox];
 
 app.get("/health", (c) => c.json({ ok: true, service: "saas-payment-lifecycle-lab" }));
 
