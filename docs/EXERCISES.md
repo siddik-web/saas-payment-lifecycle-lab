@@ -52,6 +52,14 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 - [x] Add scheduled Stripe reconciliation for paid pending sessions and missing local purchase alerts.
 - [x] Add liveness/readiness probes, authenticated process metrics, alert guidance, and deployment runbook.
 
+## M9 — Customer accounts and subscriptions
+- [x] Add passwordless email sign-in with hashed, expiring, single-use login tokens.
+- [x] Add revocable HttpOnly customer sessions and logout.
+- [x] Add customer purchase/subscription history and purchase ownership checks.
+- [x] Add subscription Checkout with Stripe idempotency keys and authenticated Customer Portal sessions.
+- [x] Sync subscription lifecycle webhooks through the durable outbox and Inngest.
+- [ ] Add CSRF/Origin protection, expired-session cleanup, and shared distributed rate limiting before public production use.
+
 ## Discussion prompts
 
 1. Why is a browser redirect insufficient proof of payment?
