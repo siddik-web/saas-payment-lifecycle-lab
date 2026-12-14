@@ -63,7 +63,7 @@ See [.env.example](.env.example). Never commit your real `.env` file.
 2. Stripe redirects the customer to hosted Checkout.
 3. `GET /success?session_id=...` displays a status page. The page does **not** grant access.
 4. Stripe sends `checkout.session.completed`; the webhook verifies the signature and atomically records the event plus its outbox payload.
-5. The webhook dispatches the outbox payload to Inngest with a stable event ID. If dispatch fails, it leaves the outbox row pending and returns an error so Stripe can retry.
+5. The webhook dispatches the outbox payload to Inngest with a stable event ID. If dispatch fails, it leaves the outbox row pending for Stripe redelivery and the scheduled recovery worker.
 6. An Inngest function retrieves the session from Stripe, verifies it is paid, completes the purchase, and sends emails.
 7. `charge.refunded` updates refund state; only a full refund revokes entitlement.
 8. `checkout.session.expired` marks the purchase abandoned. Recovery email delivery remains a practice task.
