@@ -6,12 +6,16 @@ import { incrementMetric, metricsSnapshot } from "./lib/metrics";
 import { rateLimit } from "./lib/rate-limit";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { purchases, refundAudits, users } from "./db/schema";
+import { authSessions, loginTokens, purchases, refundAudits, subscriptions, users } from "./db/schema";
 import { getStripe, verifyStripeEvent } from "./lib/stripe";
 import { validateRefundRequest } from "./lib/refunds";
+import { createOpaqueToken, hashOpaqueToken, isValidOpaqueToken, LOGIN_TOKEN_TTL_MS, SESSION_TTL_MS } from "./lib/customer-auth";
+import { findActiveSubscription } from "./lib/subscriptions";
+import { sendEmail } from "./lib/email";
+import { syncSubscription } from "./jobs/subscriptions";
 import { hashRecoveryToken, verifyRecoveryToken } from "./lib/recovery";
 import { routeStripeEvent } from "./lib/webhook-routing";
 import { dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "./lib/webhook-outbox";
@@ -21,7 +25,7 @@ import { completePurchase, dispatchPendingWebhookOutboxJob, expireCheckout, proc
 const app = new Hono();
 const port = Number(process.env.PORT ?? 3000);
 const appUrl = process.env.APP_URL ?? `http://localhost:${port}`;
-const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutboxJob, reconcileStripePaymentsJob];
+const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutboxJob, reconcileStripePaymentsJob, syncSubscription];
 
 app.use("*", async (c, next) => {
   const supplied = c.req.header("x-request-id") ?? "";
@@ -86,6 +90,146 @@ app.get("/metrics", async (c) => {
 app.use("/api/checkout", rateLimit({ prefix: "checkout", limit: 10, windowMs: 60_000 }));
 app.use("/api/admin/refunds", rateLimit({ prefix: "admin-refunds", limit: 10, windowMs: 60_000 }));
 app.use("/recover", rateLimit({ prefix: "recovery", limit: 20, windowMs: 60_000 }));
+
+app.use("/api/auth/*", rateLimit({ prefix: "customer-auth", limit: 5, windowMs: 60_000 }));
+app.use("/api/account/*", rateLimit({ prefix: "customer-account", limit: 60, windowMs: 60_000 }));
+app.use("/api/billing/*", rateLimit({ prefix: "customer-billing", limit: 10, windowMs: 60_000 }));
+
+function sessionCookie(token: string, maxAge: number) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `payment_lab_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure}`;
+}
+
+function readSessionCookie(header: string | undefined) {
+  const value = header?.split(";").map((part) => part.trim()).find((part) => part.startsWith("payment_lab_session="));
+  return value?.slice("payment_lab_session=".length) ?? "";
+}
+
+async function authenticatedUser(cookieHeader: string | undefined) {
+  const token = readSessionCookie(cookieHeader);
+  if (!isValidOpaqueToken(token)) return null;
+  const [session] = await db.select({ userId: authSessions.userId }).from(authSessions)
+    .where(and(eq(authSessions.tokenHash, hashOpaqueToken(token)), isNull(authSessions.revokedAt), gt(authSessions.expiresAt, new Date())))
+    .limit(1);
+  if (!session) return null;
+  return db.query.users.findFirst({ where: eq(users.id, session.userId) });
+}
+
+app.post("/api/auth/request-link", async (c) => {
+  const parsed = z.object({ email: z.string().email().max(255) }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "A valid email address is required" }, 400);
+  const email = parsed.data.email.toLowerCase();
+  await db.insert(users).values({ id: crypto.randomUUID(), email }).onConflictDoNothing();
+  const user = await db.query.users.findFirst({ where: eq(users.email, email) });
+  if (user) {
+    const token = createOpaqueToken();
+    const expiresAt = new Date(Date.now() + LOGIN_TOKEN_TTL_MS);
+    await db.insert(loginTokens).values({
+      id: crypto.randomUUID(), userId: user.id, tokenHash: hashOpaqueToken(token), expiresAt,
+    });
+    const link = `${appUrl}/api/auth/verify?token=${encodeURIComponent(token)}`;
+    await sendEmail({
+      to: email,
+      subject: "Your secure sign-in link",
+      html: `<p>Use this one-time link to sign in to your Payment Lifecycle Lab account:</p><p><a href="${link}">Sign in securely</a></p><p>This link expires in 15 minutes. If you did not request it, ignore this email.</p>`,
+    });
+  }
+  return c.json({ message: "If the address is eligible, a sign-in link has been sent." });
+});
+
+app.get("/api/auth/verify", async (c) => {
+  const token = c.req.query("token") ?? "";
+  if (!isValidOpaqueToken(token)) return c.text("This sign-in link is invalid or expired.", 410);
+  const result = await db.transaction(async (tx) => {
+    const [login] = await tx.select().from(loginTokens)
+      .where(and(eq(loginTokens.tokenHash, hashOpaqueToken(token)), isNull(loginTokens.consumedAt), gt(loginTokens.expiresAt, new Date())))
+      .for("update").limit(1);
+    if (!login) return null;
+    const [consumed] = await tx.update(loginTokens).set({ consumedAt: new Date() })
+      .where(and(eq(loginTokens.id, login.id), isNull(loginTokens.consumedAt)))
+      .returning({ userId: loginTokens.userId });
+    if (!consumed) return null;
+    const sessionToken = createOpaqueToken();
+    await tx.insert(authSessions).values({
+      id: crypto.randomUUID(), userId: consumed.userId, tokenHash: hashOpaqueToken(sessionToken),
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+    });
+    return sessionToken;
+  });
+  if (!result) return c.text("This sign-in link has already been used or has expired.", 410);
+  c.header("Set-Cookie", sessionCookie(result, SESSION_TTL_MS / 1000));
+  return c.redirect(`${appUrl}/account`, 303);
+});
+
+app.post("/api/auth/logout", async (c) => {
+  const token = readSessionCookie(c.req.header("cookie"));
+  if (isValidOpaqueToken(token)) {
+    await db.update(authSessions).set({ revokedAt: new Date() })
+      .where(and(eq(authSessions.tokenHash, hashOpaqueToken(token)), isNull(authSessions.revokedAt)));
+  }
+  c.header("Set-Cookie", sessionCookie("", 0));
+  return c.json({ ok: true });
+});
+
+app.get("/api/account", async (c) => {
+  const user = await authenticatedUser(c.req.header("cookie"));
+  if (!user) return c.json({ error: "Authentication required" }, 401);
+  const [ownedPurchases, ownedSubscriptions] = await Promise.all([
+    db.select({
+      id: purchases.id, status: purchases.status, amount: purchases.amount,
+      amountRefunded: purchases.amountRefunded, currency: purchases.currency,
+      accessGranted: purchases.accessGranted, purchasedAt: purchases.purchasedAt,
+    }).from(purchases).where(eq(purchases.userId, user.id)).orderBy(desc(purchases.createdAt)),
+    db.select({
+      id: subscriptions.id, status: subscriptions.status, stripePriceId: subscriptions.stripePriceId,
+      currentPeriodEnd: subscriptions.currentPeriodEnd, cancelAtPeriodEnd: subscriptions.cancelAtPeriodEnd,
+    }).from(subscriptions).where(eq(subscriptions.userId, user.id)).orderBy(desc(subscriptions.createdAt)),
+  ]);
+  return c.json({ customer: { email: user.email, name: user.name }, purchases: ownedPurchases, subscriptions: ownedSubscriptions });
+});
+
+app.post("/api/subscriptions/checkout", async (c) => {
+  const user = await authenticatedUser(c.req.header("cookie"));
+  if (!user) return c.json({ error: "Authentication required" }, 401);
+  const priceId = process.env.STRIPE_SUBSCRIPTION_PRICE_ID;
+  if (!priceId) return c.json({ error: "STRIPE_SUBSCRIPTION_PRICE_ID is not configured" }, 503);
+  const active = await findActiveSubscription(db, user.id);
+  if (active) return c.json({ error: "An active subscription already exists", subscriptionId: active.stripeSubscriptionId }, 409);
+  const existing = await db.select({ customerId: subscriptions.stripeCustomerId }).from(subscriptions)
+    .where(eq(subscriptions.userId, user.id)).orderBy(desc(subscriptions.createdAt)).limit(1);
+  const stripe = getStripe();
+  const session = await stripe.checkout.sessions.create({
+    mode: "subscription",
+    line_items: [{ price: priceId, quantity: 1 }],
+    ...(existing[0]?.customerId ? { customer: existing[0].customerId } : { customer_email: user.email }),
+    success_url: `${appUrl}/account?subscription=success`,
+    cancel_url: `${appUrl}/account?subscription=cancelled`,
+    metadata: { userId: user.id },
+    subscription_data: { metadata: { userId: user.id } },
+  }, { idempotencyKey: `subscription-checkout-${user.id}-${crypto.randomUUID()}` });
+  return c.json({ url: session.url });
+});
+
+app.post("/api/billing/portal", async (c) => {
+  const user = await authenticatedUser(c.req.header("cookie"));
+  if (!user) return c.json({ error: "Authentication required" }, 401);
+  const [subscription] = await db.select({ customerId: subscriptions.stripeCustomerId })
+    .from(subscriptions).where(eq(subscriptions.userId, user.id))
+    .orderBy(desc(subscriptions.createdAt)).limit(1);
+  if (!subscription) return c.json({ error: "No billing profile is available yet" }, 404);
+  const portal = await getStripe().billingPortal.sessions.create({
+    customer: subscription.customerId,
+    return_url: `${appUrl}/account`,
+  });
+  return c.json({ url: portal.url });
+});
+
+app.get("/account", (c) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your account</title><body style="font:16px system-ui;max-width:680px;margin:8vh auto;padding:24px"><h1>Your account</h1><p id="status">Loading account…</p><pre id="data"></pre><button id="portal">Manage billing</button> <button id="logout">Sign out</button><script>
+(async()=>{const r=await fetch('/api/account');if(r.status===401){location.href='/';return}const d=await r.json();document.querySelector('#status').textContent='Signed in as '+d.customer.email;document.querySelector('#data').textContent=JSON.stringify({purchases:d.purchases,subscriptions:d.subscriptions},null,2)})();
+document.querySelector('#portal').onclick=async()=>{const r=await fetch('/api/billing/portal',{method:'POST'});const d=await r.json();if(r.ok)location.href=d.url;else alert(d.error)};
+document.querySelector('#logout').onclick=async()=>{await fetch('/api/auth/logout',{method:'POST'});location.href='/'};
+</script></body></html>`));
+
 
 app.get("/", (c) => c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment Lifecycle Lab</title><style>body{font:16px system-ui;max-width:680px;margin:8vh auto;padding:24px;color:#172033}main{border:1px solid #dbe2ea;border-radius:18px;padding:32px}input,button{font:inherit;padding:12px;border-radius:8px}input{border:1px solid #cbd5e1;width:100%;box-sizing:border-box;margin:8px 0 16px}button{background:#172033;color:white;border:0;cursor:pointer;width:100%}.muted{color:#64748b}</style></head><body><main><p class="muted">HANDS-ON PRACTICE PROJECT</p><h1>SaaS Payment Lifecycle Lab</h1><p>Test a one-time Pro purchase using Stripe Checkout.</p><form id="checkout"><label>Email address</label><input name="email" type="email" required placeholder="you@example.com"><label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0 16px"><input name="recoveryConsent" type="checkbox" value="true" style="width:auto;margin:3px 0 0"><span>Yes, email me one reminder if I leave checkout unfinished. I can ignore it; this is optional.</span></label><button>Continue to secure checkout</button></form><p class="muted" id="status">Stripe test mode only. No real charge.</p></main><script>document.querySelector('#checkout').addEventListener('submit',async e=>{e.preventDefault();const status=document.querySelector('#status');status.textContent='Creating checkout…';try{const r=await fetch('/api/checkout',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:new FormData(e.target).get('email'),recoveryConsent:new FormData(e.target).get('recoveryConsent')==='true'})});const data=await r.json();if(!r.ok)throw new Error(data.error||'Checkout failed');location.href=data.url}catch(err){status.textContent=err.message}})</script></body></html>`));
 
