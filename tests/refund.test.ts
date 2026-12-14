@@ -36,7 +36,7 @@ describe("refund lifecycle rules", () => {
     expect(getRefundStatus(refunded, original)).toBe("partially_refunded");
     expect(shouldRevokeAccess(getRefundStatus(refunded, original))).toBe(false);
 
-    refunded = mergeRefundedAmount(refunded, 700, original);
+    refunded = mergeRefundedAmount(refunded, 1200, original);
     expect(refunded).toBe(1200);
     expect(getRefundStatus(refunded, original)).toBe("partially_refunded");
 
