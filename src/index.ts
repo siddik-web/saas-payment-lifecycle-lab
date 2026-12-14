@@ -1,11 +1,12 @@
 import "dotenv/config";
+import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { purchases, users } from "./db/schema";
+import { purchases, refundAudits, users } from "./db/schema";
 import { getStripe, verifyStripeEvent } from "./lib/stripe";
 import { routeStripeEvent } from "./lib/webhook-routing";
 import { dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "./lib/webhook-outbox";
@@ -70,6 +71,124 @@ app.post("/api/checkout", async (c) => {
 });
 
 app.get("/success", (c) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment status</title><body style="font:16px system-ui;max-width:620px;margin:10vh auto;padding:24px"><h1>Thanks for checking out!</h1><p>Your payment is being verified by the server. This page alone does not confirm payment or grant access.</p><p>Refresh your purchase status through the authenticated account flow in a future exercise.</p><a href="/">Back to demo</a></body></html>`));
+
+
+app.post("/api/admin/refunds", async (c) => {
+  const configuredToken = process.env.ADMIN_API_TOKEN;
+  const authorization = c.req.header("authorization") ?? "";
+  const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  if (!configuredToken || !suppliedToken) return c.json({ error: "Unauthorized" }, 401);
+  const expected = Buffer.from(configuredToken);
+  const supplied = Buffer.from(suppliedToken);
+  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  const idempotencyKey = c.req.header("idempotency-key");
+  if (!idempotencyKey || idempotencyKey.length < 8 || idempotencyKey.length > 255) {
+    return c.json({ error: "A unique Idempotency-Key header (8–255 characters) is required" }, 400);
+  }
+  const parsed = z.object({
+    purchaseId: z.string().min(1).max(128),
+    amount: z.number().int().positive().optional(),
+    reason: z.string().trim().max(500).optional(),
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Invalid refund request" }, 400);
+
+  let reservation: { auditId: string; paymentIntentId: string; amount: number; currency: string } | null = null;
+  try {
+    const result = await db.transaction(async (tx) => {
+      const existing = await tx.query.refundAudits.findFirst({
+        where: eq(refundAudits.idempotencyKey, idempotencyKey),
+      });
+      if (existing) {
+        if (existing.purchaseId !== parsed.data.purchaseId) return { kind: "conflict" as const };
+        return { kind: "existing" as const, audit: existing };
+      }
+
+      const [purchase] = await tx.select().from(purchases)
+        .where(eq(purchases.id, parsed.data.purchaseId)).for("update");
+      if (!purchase || !purchase.stripePaymentIntentId || purchase.amount <= 0 ||
+          !["completed", "partially_refunded"].includes(purchase.status)) {
+        return { kind: "not_refundable" as const };
+      }
+
+      const audits = await tx.select().from(refundAudits)
+        .where(eq(refundAudits.purchaseId, purchase.id));
+      const reserved = audits
+        .filter((audit) => audit.status === "pending" || audit.status === "succeeded")
+        .reduce((total, audit) => total + audit.amount, 0);
+      const remaining = purchase.amount - Math.max(purchase.amountRefunded, reserved);
+      const amount = parsed.data.amount ?? remaining;
+      try {
+        validateRefundRequest(amount, remaining);
+      } catch {
+        return { kind: "invalid_amount" as const, remaining };
+      }
+
+      const auditId = crypto.randomUUID();
+      await tx.insert(refundAudits).values({
+        id: auditId,
+        purchaseId: purchase.id,
+        idempotencyKey,
+        amount,
+        currency: purchase.currency,
+        actor: "admin",
+        reason: parsed.data.reason ?? null,
+        status: "pending",
+      });
+      return {
+        kind: "reserved" as const,
+        auditId,
+        paymentIntentId: purchase.stripePaymentIntentId,
+        amount,
+        currency: purchase.currency,
+      };
+    });
+
+    if (result.kind === "conflict") return c.json({ error: "Idempotency key was already used for another purchase" }, 409);
+    if (result.kind === "not_refundable") return c.json({ error: "Purchase is not refundable" }, 404);
+    if (result.kind === "invalid_amount") return c.json({ error: "Refund exceeds the remaining refundable balance", remaining: result.remaining }, 409);
+    if (result.kind === "existing") {
+      if (result.audit.status === "succeeded") {
+        return c.json({ refundId: result.audit.stripeRefundId, status: "succeeded", replayed: true });
+      }
+      return c.json({ error: "A refund request with this idempotency key already exists", status: result.audit.status }, 409);
+    }
+
+    reservation = result;
+    try {
+      const refund = await getStripe().refunds.create({
+        payment_intent: reservation.paymentIntentId,
+        amount: reservation.amount,
+        metadata: {
+          purchaseId: parsed.data.purchaseId,
+          auditId: reservation.auditId,
+          ...(parsed.data.reason ? { reason: parsed.data.reason } : {}),
+        },
+      }, { idempotencyKey: `admin-refund-${idempotencyKey}` });
+
+      await db.update(refundAudits).set({
+        stripeRefundId: refund.id,
+        status: refund.status === "succeeded" ? "succeeded" : "pending",
+        updatedAt: new Date(),
+      }).where(eq(refundAudits.id, reservation.auditId));
+
+      return c.json({ refundId: refund.id, amount: reservation.amount, currency: reservation.currency, status: refund.status });
+    } catch (error) {
+      await db.update(refundAudits).set({
+        status: "failed",
+        lastError: error instanceof Error ? error.message.slice(0, 1000) : "Unknown Stripe error",
+        updatedAt: new Date(),
+      }).where(eq(refundAudits.id, reservation.auditId));
+      console.error("Admin refund request failed", error);
+      return c.json({ error: "Stripe refund request failed; inspect the audit record before retrying" }, 502);
+    }
+  } catch (error) {
+    console.error("Admin refund reservation failed", error);
+    return c.json({ error: "Could not reserve refund request" }, 500);
+  }
+});
 
 app.post("/api/webhooks/stripe", async (c) => {
   const signature = c.req.header("stripe-signature");
