@@ -6,6 +6,7 @@ import { getStripe } from "../lib/stripe";
 import { purchaseEmailHtml, sendEmail } from "../lib/email";
 import { getRefundStatus, shouldRevokeAccess } from "../lib/refunds";
 import { dispatchPendingWebhookOutbox } from "../lib/webhook-outbox";
+import { markCheckoutAbandoned } from "../lib/purchase-state";
 
 export const completePurchase = inngest.createFunction(
   { id: "complete-purchase", retries: 5, triggers: [{ event: "payment/checkout.completed" }] },
@@ -94,10 +95,7 @@ export const expireCheckout = inngest.createFunction(
   async ({ event, step }) => {
     const sessionId = event.data.sessionId as string;
     await step.run("mark-checkout-abandoned", async () => {
-      await db.update(purchases).set({
-        status: "abandoned",
-        updatedAt: new Date(),
-      }).where(eq(purchases.stripeCheckoutSessionId, sessionId));
+      await markCheckoutAbandoned(db, sessionId);
     });
     return { sessionId, recoveryEmail: "TODO: implement opt-in recovery email" };
   },
