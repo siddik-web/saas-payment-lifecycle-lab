@@ -121,3 +121,15 @@ export const refundAudits = pgTable("refund_audits", {
 
 export type User = typeof users.$inferSelect;
 export type Purchase = typeof purchases.$inferSelect;
+
+
+export const usageCounters = pgTable("usage_counters", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id),
+  featureKey: varchar("feature_key", { length: 64 }).notNull(),
+  periodStart: timestamp("period_start").notNull(),
+  used: integer("used").notNull().default(0),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => ({
+  userFeaturePeriodUnique: uniqueIndex("usage_counters_user_feature_period_unique").on(table.userId, table.featureKey, table.periodStart),
+}));
