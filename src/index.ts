@@ -94,6 +94,7 @@ app.use("/recover", rateLimit({ prefix: "recovery", limit: 20, windowMs: 60_000 
 app.use("/api/auth/*", rateLimit({ prefix: "customer-auth", limit: 5, windowMs: 60_000 }));
 app.use("/api/account/*", rateLimit({ prefix: "customer-account", limit: 60, windowMs: 60_000 }));
 app.use("/api/billing/*", rateLimit({ prefix: "customer-billing", limit: 10, windowMs: 60_000 }));
+app.use("/api/subscriptions/*", rateLimit({ prefix: "customer-subscriptions", limit: 5, windowMs: 60_000 }));
 
 function sessionCookie(token: string, maxAge: number) {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
@@ -191,6 +192,8 @@ app.get("/api/account", async (c) => {
 app.post("/api/subscriptions/checkout", async (c) => {
   const user = await authenticatedUser(c.req.header("cookie"));
   if (!user) return c.json({ error: "Authentication required" }, 401);
+  const idempotencyKey = c.req.header("idempotency-key") ?? "";
+  if (!/^[A-Za-z0-9._:-]{8,200}$/.test(idempotencyKey)) return c.json({ error: "A valid Idempotency-Key header is required" }, 400);
   const priceId = process.env.STRIPE_SUBSCRIPTION_PRICE_ID;
   if (!priceId) return c.json({ error: "STRIPE_SUBSCRIPTION_PRICE_ID is not configured" }, 503);
   const active = await findActiveSubscription(db, user.id);
@@ -506,8 +509,10 @@ app.on(["GET", "POST", "PUT"], "/api/inngest", (c) => {
 });
 
 app.get("/api/purchases/:id", async (c) => {
+  const user = await authenticatedUser(c.req.header("cookie"));
+  if (!user) return c.json({ error: "Authentication required" }, 401);
   const purchase = await db.query.purchases.findFirst({
-    where: and(eq(purchases.id, c.req.param("id")), eq(purchases.status, "completed")),
+    where: and(eq(purchases.id, c.req.param("id")), eq(purchases.userId, user.id), eq(purchases.status, "completed")),
   });
   if (!purchase) return c.json({ error: "Purchase not found" }, 404);
   return c.json({ id: purchase.id, status: purchase.status, accessGranted: purchase.accessGranted });
