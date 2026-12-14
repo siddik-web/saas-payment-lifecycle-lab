@@ -6,7 +6,7 @@ import { incrementMetric, metricsSnapshot } from "./lib/metrics";
 import { rateLimit } from "./lib/rate-limit";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { purchases, refundAudits, users } from "./db/schema";
@@ -65,7 +65,7 @@ app.get("/health/live", (c) => c.json({ ok: true, service: "saas-payment-lifecyc
 app.get("/health", (c) => c.json({ ok: true, service: "saas-payment-lifecycle-lab" }));
 app.get("/health/ready", async (c) => {
   try {
-    await db.execute({ sql: "select 1", params: [] } as never);
+    await db.execute(sql`select 1`);
     return c.json({ ok: true, checks: { database: "ok" } });
   } catch {
     return c.json({ ok: false, checks: { database: "failed" } }, 503);
