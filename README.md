@@ -1,0 +1,98 @@
+# SaaS Payment Lifecycle Lab
+
+A hands-on TypeScript/Bun practice project for learning the complete one-time SaaS payment lifecycle with Stripe Checkout, verified webhooks, PostgreSQL/Drizzle, Inngest durable jobs, and Resend transactional email.
+
+> Learning project only. Stripe test mode is required. Do not use real customer data or live payment keys.
+
+## What this project teaches
+
+- Create a pending purchase before redirecting to Stripe Checkout.
+- Verify payment server-side; never trust a browser success redirect.
+- Verify Stripe webhook signatures against the **raw request body**.
+- Keep webhook handlers thin and enqueue durable work.
+- Make event processing idempotent using Stripe event IDs and unique constraints.
+- Send customer/admin notifications through independently retryable jobs.
+- Distinguish partial refunds from full refunds.
+- Recover abandoned checkout sessions.
+- Test the integration locally with Stripe CLI and Inngest Dev Server.
+
+## Stack
+
+- Bun + TypeScript + Hono
+- PostgreSQL + Drizzle ORM
+- Stripe Checkout + Stripe webhooks
+- Inngest
+- Resend (email provider)
+- Vitest
+
+## Quick start
+
+1. Install [Bun](https://bun.sh), Docker, and the [Stripe CLI](https://docs.stripe.com/stripe-cli).
+2. Copy `.env.example` to `.env` and fill in test credentials.
+3. Start PostgreSQL: `docker compose up -d db`
+4. Install dependencies: `bun install`
+5. Apply schema: `bun run db:push`
+6. Start the API: `bun run dev`
+7. In another terminal, start Inngest: `bun run inngest`
+8. Forward Stripe events: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`
+9. Copy the webhook signing secret printed by Stripe CLI into `STRIPE_WEBHOOK_SECRET`.
+10. Seed the test product: `bun run seed`
+
+Open `http://localhost:3000` for the small checkout demo.
+
+## Environment
+
+See [.env.example](.env.example). Never commit your real `.env` file.
+
+## Useful commands
+
+| Command | Purpose |
+| --- | --- |
+| `bun run dev` | Start API with watch mode |
+| `bun run inngest` | Start Inngest Dev Server |
+| `bun run seed` | Create/find the demo product and price |
+| `bun run db:generate` | Generate a migration |
+| `bun run db:migrate` | Apply migrations |
+| `bun run db:push` | Push schema for local practice only |
+| `bun run test` | Run unit tests |
+| `bun run typecheck` | TypeScript check |
+
+## Payment lifecycle
+
+1. `POST /api/checkout` creates a pending purchase and Stripe Checkout Session.
+2. Stripe redirects the customer to hosted Checkout.
+3. `GET /success?session_id=...` displays a status page. The page does **not** grant access.
+4. Stripe sends `checkout.session.completed`; the webhook verifies the signature, records/enqueues the event, and responds quickly.
+5. An Inngest function retrieves the session from Stripe, verifies it is paid, completes the purchase, and sends emails.
+6. `charge.refunded` updates refund state; only a full refund revokes entitlement.
+7. `checkout.session.expired` marks the purchase abandoned and queues a recovery email.
+
+## Webhook events
+
+Configure these events in Stripe test mode:
+
+- `checkout.session.completed`
+- `checkout.session.expired`
+- `charge.refunded`
+
+The implementation also records processed Stripe event IDs to make webhook retries safe.
+
+## Security notes
+
+- Keep Stripe secret keys and webhook secrets server-side.
+- Verify webhook signatures using the unmodified raw request body.
+- Do not mark an order paid based on query parameters or client callbacks.
+- Use Stripe idempotency keys when creating checkout sessions.
+- Use database uniqueness constraints as a second line of defense.
+- In production, use migrations, managed secrets, HTTPS, monitoring, and a durable queue.
+- This starter uses a demo email-based customer identity. Add real authentication and authorization before exposing it publicly.
+
+## Suggested practice tasks
+
+See [docs/EXERCISES.md](docs/EXERCISES.md) for the milestone checklist.
+
+## Article that inspired this lab
+
+[How to Build a Complete SaaS Payment Flow with Stripe, Webhooks, and Email Notifications](https://www.freecodecamp.org/news/saas-payment-flow-stripe-webhooks-email/)
+
+This repository is an independent learning implementation, not a copy of the article's production application.
