@@ -13,7 +13,7 @@ function stripeEvent(type: string, object: Record<string, unknown>): Stripe.Even
     pending_webhooks: 1,
     request: { id: null, idempotency_key: null },
     type,
-  } as Stripe.Event;
+  } as unknown as Stripe.Event;
 }
 
 describe("Stripe webhook routing", () => {
