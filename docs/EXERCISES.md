@@ -21,7 +21,7 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 - [x] Persist verified webhook events and queue payloads atomically in a transactional inbox/outbox.
 - [x] Add unit tests for event routing and unsupported event handling.
 - [ ] Add database-backed duplicate-delivery, concurrent-delivery, and out-of-order integration tests.
-- [ ] Add a scheduled outbox sweeper for pending rows that are not retried by Stripe.
+- [x] Add a scheduled outbox sweeper that retries pending rows every minute (up to 50 per run).\n- [ ] Add database-backed duplicate-delivery, concurrent-delivery, and out-of-order integration tests.
 
 ## M4 — Durable jobs
 - [x] Add Inngest functions with retries and isolated steps.
