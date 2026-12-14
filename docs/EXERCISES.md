@@ -21,7 +21,7 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 - [x] Persist verified webhook events and queue payloads atomically in a transactional inbox/outbox.
 - [x] Add unit tests for event routing and unsupported event handling.
 - [x] Add a scheduled outbox sweeper that retries pending rows every minute (up to 50 per run).
-- [ ] Add database-backed duplicate-delivery, concurrent-delivery, and out-of-order integration tests.
+- [x] Add PostgreSQL integration tests for duplicate delivery, concurrent dispatch, stale-lease recovery, dispatch ordering, and late expiry events.
 
 ## M4 — Durable jobs
 - [x] Add Inngest functions with retries and isolated steps.
@@ -48,7 +48,7 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 ## M8 — Production hardening
 - [ ] Add structured logs and request IDs.
 - [ ] Add rate limiting, CSRF strategy, and authentication.
-- [ ] Add CI with typecheck and tests.
+- [x] Run CI with PostgreSQL schema setup, typecheck, unit tests, and database integration tests.
 - [ ] Add reconciliation for Stripe payments missing locally.
 - [ ] Add monitoring and deployment documentation.
 
