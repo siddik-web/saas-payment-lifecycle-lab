@@ -87,9 +87,6 @@ export const processRefund = inngest.createFunction(
     const { paymentIntentId, amountRefunded, originalAmount } = event.data as {
       paymentIntentId: string; amountRefunded: number; originalAmount: number;
     };
-    const refundStatus = getRefundStatus(amountRefunded, originalAmount);
-    const revokeAccess = shouldRevokeAccess(refundStatus);
-
     const updatedPurchase = await step.run("update-refund-state", async () => {
       return db.transaction(async (tx) => {
         const [current] = await tx.select().from(purchases)
