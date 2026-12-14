@@ -106,7 +106,7 @@ Configure these events in Stripe test mode:
 
 The implementation also records processed Stripe event IDs to make webhook retries safe.
 
-## Security notes
+## Production hardening (M8)\n\nSee [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the deployment checklist. The API emits structured JSON logs with request IDs, applies process-local per-IP limits to checkout/refund/recovery routes, exposes liveness/readiness probes, and provides an admin-token-protected JSON metrics snapshot at `/metrics`. An Inngest reconciliation job runs every 15 minutes to recover paid sessions that remain pending locally and log paid Stripe sessions whose purchase metadata has no matching local record. The included limiter and metrics are process-local; use shared infrastructure for multi-replica deployments.\n\n## Security notes
 
 - Keep Stripe secret keys and webhook secrets server-side.
 - Verify webhook signatures using the unmodified raw request body.
