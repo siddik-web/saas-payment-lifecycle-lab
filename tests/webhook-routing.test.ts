@@ -54,7 +54,7 @@ describe("Stripe webhook routing", () => {
     });
   });
 
-  it("ignores unsupported events and refunds without a payment intent", () => {
+  it("routes subscription lifecycle events to the subscription sync job", () => {\n    const routed = routeStripeEvent(stripeEvent("customer.subscription.updated", { id: "sub_test_123" }));\n    expect(routed?.name).toBe("stripe/subscription.sync");\n    expect(routed?.data).toMatchObject({ subscriptionId: "sub_test_123" });\n  });\n\n  it("ignores unsupported events and refunds without a payment intent", () => {
     expect(routeStripeEvent(stripeEvent("customer.created", { id: "cus_123" }))).toBeNull();
     expect(routeStripeEvent(stripeEvent("charge.refunded", {
       id: "ch_test_123",
