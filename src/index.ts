@@ -82,15 +82,16 @@ app.post("/api/webhooks/stripe", async (c) => {
     return c.json({ error: "Invalid webhook signature" }, 400);
   }
 
-  try {
-    await db.insert(stripeEvents).values({ id: event.id, type: event.type }).onConflictDoNothing();
-    const [storedEvent] = await db.select().from(stripeEvents).where(eq(stripeEvents.id, event.id)).limit(1);
-    if (storedEvent?.processedAt && Date.now() - storedEvent.processedAt.getTime() > 0) {
-      // The unique event row is the idempotency fence. Event enqueueing is safe to retry
-      // because Inngest functions are also configured with stable function IDs.
-    }
+  const [newEvent] = await db.insert(stripeEvents)
+    .values({ id: event.id, type: event.type })
+    .onConflictDoNothing()
+    .returning({ id: stripeEvents.id });
 
-    if (event.type === "checkout.session.completed") {
+  // Stripe retries deliveries. Only the request that inserted the event may enqueue it.
+  if (!newEvent) return c.json({ received: true, duplicate: true });
+
+  try {
+    if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
       const session = event.data.object;
       await inngest.send({ name: "payment/checkout.completed", data: { sessionId: session.id } });
     } else if (event.type === "checkout.session.expired") {
@@ -110,6 +111,8 @@ app.post("/api/webhooks/stripe", async (c) => {
 
     return c.json({ received: true });
   } catch (error) {
+    // Remove the inbox fence so Stripe's retry can enqueue the event after a transient failure.
+    await db.delete(stripeEvents).where(eq(stripeEvents.id, event.id));
     console.error("Webhook processing failed", error);
     return c.json({ error: "Webhook could not be queued" }, 500);
   }
