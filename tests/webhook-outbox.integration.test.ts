@@ -194,4 +194,26 @@ describe.skipIf(!databaseEnabled)("webhook outbox PostgreSQL integration", () =>
     expect(summary.scanned).toBe(0);
   });
 
+  it("enforces monthly usage limits under concurrent requests", async () => {
+    await database.insert(users).values({ id: "usage_limit_user", email: "usage-limit@example.test" });
+    const now = new Date("2026-12-14T12:00:00.000Z");
+    const results = await Promise.all(Array.from({ length: 20 }, () =>
+      consumeUsage(database, "usage_limit_user", "monthly_exports", 7, now),
+    ));
+    expect(results.filter((result) => result.allowed)).toHaveLength(7);
+    expect(results.filter((result) => !result.allowed)).toHaveLength(13);
+    const [saved] = await database.select().from(usageCounters);
+    expect(saved?.used).toBe(7);
+    expect(saved?.periodStart.toISOString()).toBe("2026-12-01T00:00:00.000Z");
+  });
+
+  it("starts a fresh usage allowance in a new UTC month", async () => {
+    await database.insert(users).values({ id: "usage_month_user", email: "usage-month@example.test" });
+    const december = await consumeUsage(database, "usage_month_user", "monthly_exports", 1, new Date("2026-12-31T23:59:00.000Z"));
+    const january = await consumeUsage(database, "usage_month_user", "monthly_exports", 1, new Date("2027-01-01T00:01:00.000Z"));
+    expect(december.allowed).toBe(true);
+    expect(january.allowed).toBe(true);
+    expect(january.periodStart.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+  });
+
 });
