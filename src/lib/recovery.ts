@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 const TOKEN_TTL_SECONDS = 48 * 60 * 60;
 
@@ -6,10 +6,12 @@ export function createRecoveryToken(
   purchaseId: string,
   secret: string,
   nowSeconds = Math.floor(Date.now() / 1000),
+  fixedExpiresAtSeconds?: number,
 ): { token: string; expiresAt: Date } {
   if (!secret || secret.length < 32) throw new Error("RECOVERY_TOKEN_SECRET must contain at least 32 characters");
-  const expiresAtSeconds = nowSeconds + TOKEN_TTL_SECONDS;
-  const nonce = randomBytes(24).toString("base64url");
+  const expiresAtSeconds = fixedExpiresAtSeconds ?? nowSeconds + TOKEN_TTL_SECONDS;
+  if (!Number.isSafeInteger(expiresAtSeconds) || expiresAtSeconds <= nowSeconds) throw new Error("Recovery token expiry must be in the future");
+  const nonce = createHmac("sha256", secret).update(`nonce:${purchaseId}:${expiresAtSeconds}`).digest("base64url");
   const payload = `${purchaseId}.${expiresAtSeconds}.${nonce}`;
   const signature = createHmac("sha256", secret).update(payload).digest("base64url");
   return {
