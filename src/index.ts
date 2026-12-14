@@ -169,9 +169,13 @@ app.post("/api/admin/refunds", async (c) => {
         },
       }, { idempotencyKey: `admin-refund-${idempotencyKey}` });
 
+      const auditStatus = refund.status === "succeeded"
+        ? "succeeded"
+        : refund.status === "failed" || refund.status === "canceled" ? "failed" : "pending";
       await db.update(refundAudits).set({
         stripeRefundId: refund.id,
-        status: refund.status === "succeeded" ? "succeeded" : "pending",
+        status: auditStatus,
+        lastError: auditStatus === "failed" ? `Stripe refund status: ${refund.status}` : null,
         updatedAt: new Date(),
       }).where(eq(refundAudits.id, reservation.auditId));
 
