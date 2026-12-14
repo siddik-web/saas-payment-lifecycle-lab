@@ -60,6 +60,13 @@ describe("Stripe webhook routing", () => {
     expect(routed?.data).toMatchObject({ subscriptionId: "sub_test_123" });
   });
 
+  it("routes invoice payment success and failure to refresh subscription state", () => {
+    const failed = routeStripeEvent(stripeEvent("invoice.payment_failed", { id: "in_failed", subscription: "sub_test_123" }));
+    const paid = routeStripeEvent(stripeEvent("invoice.payment_succeeded", { id: "in_paid", subscription: { id: "sub_test_456" } }));
+    expect(failed?.data.subscriptionId).toBe("sub_test_123");
+    expect(paid?.data.subscriptionId).toBe("sub_test_456");
+  });
+
   it("ignores unsupported events and refunds without a payment intent", () => {
     expect(routeStripeEvent(stripeEvent("customer.created", { id: "cus_123" }))).toBeNull();
     expect(routeStripeEvent(stripeEvent("charge.refunded", {
