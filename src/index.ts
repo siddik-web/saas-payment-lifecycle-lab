@@ -14,6 +14,8 @@ import { getStripe, verifyStripeEvent } from "./lib/stripe";
 import { validateRefundRequest } from "./lib/refunds";
 import { createOpaqueToken, hashOpaqueToken, isValidOpaqueToken, LOGIN_TOKEN_TTL_MS, SESSION_TTL_MS } from "./lib/customer-auth";
 import { findActiveSubscription } from "./lib/subscriptions";
+import { resolveEntitlements, isKnownUsageFeature } from "./lib/entitlements";
+import { consumeUsage } from "./lib/usage";
 import { sendEmail } from "./lib/email";
 import { syncSubscription } from "./jobs/subscriptions";
 import { hashRecoveryToken, verifyRecoveryToken } from "./lib/recovery";
@@ -95,6 +97,8 @@ app.use("/api/auth/*", rateLimit({ prefix: "customer-auth", limit: 5, windowMs: 
 app.use("/api/account/*", rateLimit({ prefix: "customer-account", limit: 60, windowMs: 60_000 }));
 app.use("/api/billing/*", rateLimit({ prefix: "customer-billing", limit: 10, windowMs: 60_000 }));
 app.use("/api/subscriptions/*", rateLimit({ prefix: "customer-subscriptions", limit: 5, windowMs: 60_000 }));
+app.use("/api/features/*", rateLimit({ prefix: "customer-features", limit: 30, windowMs: 60_000 }));
+app.use("/api/usage/*", rateLimit({ prefix: "customer-usage", limit: 30, windowMs: 60_000 }));
 
 function sessionCookie(token: string, maxAge: number) {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
@@ -225,6 +229,36 @@ app.post("/api/billing/portal", async (c) => {
     return_url: `${appUrl}/account`,
   });
   return c.json({ url: portal.url });
+});
+
+app.get("/api/entitlements", async (c) => {
+  const user = await authenticatedUser(c.req.header("cookie"));
+  if (!user) return c.json({ error: "Authentication required" }, 401);
+  const [latest] = await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)).orderBy(desc(subscriptions.updatedAt)).limit(1);
+  return c.json(resolveEntitlements(latest ?? null, process.env.STRIPE_SUBSCRIPTION_PRICE_ID));
+});
+
+app.post("/api/usage/:featureKey/consume", async (c) => {
+  const user = await authenticatedUser(c.req.header("cookie"));
+  if (!user) return c.json({ error: "Authentication required" }, 401);
+  const key = c.req.param("featureKey");
+  if (!isKnownUsageFeature(key)) return c.json({ error: "Unknown usage feature" }, 404);
+  const [latest] = await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)).orderBy(desc(subscriptions.updatedAt)).limit(1);
+  const policy = resolveEntitlements(latest ?? null, process.env.STRIPE_SUBSCRIPTION_PRICE_ID);
+  const usage = await consumeUsage(db, user.id, key, policy.features.monthly_exports.limit);
+  if (!usage.allowed) return c.json({ error: "Monthly usage limit reached", usage }, 429);
+  return c.json({ ok: true, usage });
+});
+
+app.post("/api/features/advanced-exports/use", async (c) => {
+  const user = await authenticatedUser(c.req.header("cookie"));
+  if (!user) return c.json({ error: "Authentication required" }, 401);
+  const [latest] = await db.select().from(subscriptions).where(eq(subscriptions.userId, user.id)).orderBy(desc(subscriptions.updatedAt)).limit(1);
+  const policy = resolveEntitlements(latest ?? null, process.env.STRIPE_SUBSCRIPTION_PRICE_ID);
+  if (!policy.features.advanced_exports) return c.json({ error: "This feature requires an active Pro subscription", upgradeRequired: true }, 403);
+  const usage = await consumeUsage(db, user.id, "monthly_exports", policy.features.monthly_exports.limit);
+  if (!usage.allowed) return c.json({ error: "Monthly export limit reached", usage }, 429);
+  return c.json({ ok: true, feature: "advanced_exports", usage });
 });
 
 app.get("/login", (c) => c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><body style="font:16px system-ui;max-width:520px;margin:10vh auto;padding:24px"><h1>Sign in to your account</h1><p>We will email you a one-time sign-in link. No password required.</p><form id="login"><label>Email address</label><input name="email" type="email" required maxlength="255" style="display:block;width:100%;padding:12px;margin:12px 0"><button>Send sign-in link</button></form><p id="status" aria-live="polite"></p><script>document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/auth/request-link',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:new FormData(e.target).get('email')})});const d=await r.json();document.querySelector('#status').textContent=r.ok?d.message:(d.error||'Unable to send link')};</script></body></html>`));
