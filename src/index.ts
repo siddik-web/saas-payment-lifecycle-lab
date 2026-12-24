@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { logger } from "./lib/logger";
 import { incrementMetric, metricsSnapshot } from "./lib/metrics";
 import { rateLimit } from "./lib/rate-limit";
+import { hasCustomerSessionCookie, isTrustedOrigin } from "./lib/csrf";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
@@ -99,6 +100,36 @@ app.use("/api/billing/*", rateLimit({ prefix: "customer-billing", limit: 10, win
 app.use("/api/subscriptions/*", rateLimit({ prefix: "customer-subscriptions", limit: 5, windowMs: 60_000 }));
 app.use("/api/features/*", rateLimit({ prefix: "customer-features", limit: 30, windowMs: 60_000 }));
 app.use("/api/usage/*", rateLimit({ prefix: "customer-usage", limit: 30, windowMs: 60_000 }));
+
+const cookieAuthenticatedMutationPaths = [
+  "/api/auth/logout",
+  "/api/subscriptions/*",
+  "/api/billing/*",
+  "/api/features/*",
+  "/api/usage/*",
+];
+
+for (const path of cookieAuthenticatedMutationPaths) {
+  app.use(path, async (c, next) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(c.req.method)) {
+      await next();
+      return;
+    }
+
+    // Only browser requests carrying this app's session cookie need CSRF protection.
+    // Requests without a session cookie continue to normal authentication/validation.
+    if (!hasCustomerSessionCookie(c.req.header("cookie"))) {
+      await next();
+      return;
+    }
+
+    if (!isTrustedOrigin(c.req.header("origin"), appUrl)) {
+      return c.json({ error: "Untrusted request origin" }, 403);
+    }
+
+    await next();
+  });
+}
 
 function sessionCookie(token: string, maxAge: number) {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";

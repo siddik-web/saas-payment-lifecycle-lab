@@ -58,7 +58,9 @@ Use Stripe test mode throughout. Do not add real API keys to Git.
 - [x] Add customer purchase/subscription history and purchase ownership checks.
 - [x] Add subscription Checkout with Stripe idempotency keys and authenticated Customer Portal sessions.
 - [x] Sync subscription lifecycle webhooks through the durable outbox and Inngest.
-- [ ] Add CSRF/Origin protection, expired-session cleanup, and shared distributed rate limiting before public production use.
+- [x] Require an exact configured `APP_URL` Origin for cookie-authenticated state-changing customer routes; reject missing and cross-origin values.
+- [ ] Add scheduled cleanup for expired login tokens and customer sessions.
+- [ ] Replace process-local rate limiting with a shared distributed limiter before multi-instance/public production use.
 
 ## M10 — Entitlements and usage limits
 - [x] Resolve Free/Pro entitlements from the latest Stripe-synced subscription and configured recurring Price.
