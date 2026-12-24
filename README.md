@@ -293,6 +293,7 @@ Configure these events in Stripe test mode (or via `stripe listen`):
 
 ## Documentation & Exercises
 
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Product direction and M11–M20 implementation roadmap
 - [docs/EXERCISES.md](docs/EXERCISES.md) — Milestone checklist and suggested practice tasks
 - [docs/CUSTOMER-ACCOUNTS.md](docs/CUSTOMER-ACCOUNTS.md) — Customer accounts, magic-link auth, and subscriptions guide
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Production deployment checklist
