@@ -1,7 +1,9 @@
 export function hasCustomerSessionCookie(cookieHeader: string | undefined): boolean {
-  const cookie = cookieHeader?.split(";").map((part) => part.trim())
-    .find((part) => part.startsWith("payment_lab_session="));
-  return Boolean(cookie && cookie.slice("payment_lab_session=".length));
+  return Boolean(cookieHeader?.split(";").some((part) => {
+    const cookie = part.trim();
+    return cookie.startsWith("payment_lab_session=") &&
+      cookie.slice("payment_lab_session=".length).length > 0;
+  }));
 }
 
 export function isTrustedOrigin(origin: string | undefined, appUrl: string): boolean {
