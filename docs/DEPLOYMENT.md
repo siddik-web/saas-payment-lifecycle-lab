@@ -18,9 +18,11 @@ The app accepts a caller-supplied `X-Request-ID` only when it contains 1–128 s
 
 ## Rate limiting and CSRF
 
-Checkout is limited to 10 requests per minute per IP, recovery to 20, and admin refunds to 10. The included limiter is in-memory and process-local: it is suitable for the single-instance lab only. For multiple replicas, replace it with a shared Redis/edge rate limiter. Do not expose the development server directly to the internet.
+Checkout is limited to 10 requests per minute per IP, recovery to 20, and admin refunds to 10. Customer auth, account, billing, subscription, feature, and usage routes also have per-IP limits. The included limiter is in-memory and process-local: it is suitable for a single-instance lab only. It trusts the first `X-Forwarded-For` value, so the application must sit behind a trusted proxy that overwrites forwarding headers; do not expose the app directly to the internet. For multiple replicas, replace it with a shared Redis/edge rate limiter.
 
-The demo uses no cookie-based customer session, so classic cookie-authenticated CSRF is not currently in play. Keep browser mutations JSON-only, validate the `Origin` against `APP_URL` when present, and do not add cookie authentication without CSRF tokens plus SameSite cookie policy. The shared admin bearer token is a learning guard; use a proper identity provider, role checks, token rotation, and private network controls for production.
+Customer accounts use an HttpOnly, SameSite=Lax session cookie (Secure in production). State-changing customer routes that receive this session cookie now require an exact `Origin` match with the configured `APP_URL`; missing, opaque (`null`), malformed, and cross-origin values are rejected with 403. This protects logout, subscription checkout, billing portal, feature, and usage mutations against cross-site browser requests. Requests without the customer session cookie continue to normal route authentication and validation. Browser clients must use the configured application origin. This Origin check is an additional CSRF defense, not a substitute for reviewing cookie policy and deployment configuration.
+
+The shared admin bearer token is a learning guard; use a proper identity provider, role checks, token rotation, and private network controls for production.
 
 ## Health and monitoring
 
