@@ -6,7 +6,8 @@
 2. The app creates a random one-time token, stores only its SHA-256 hash, and emails the link.
 3. The link expires after 15 minutes and can be consumed once at `GET /api/auth/verify`.
 4. Successful verification creates a 30-day opaque session. The browser receives an HttpOnly, SameSite=Lax cookie; production also sets Secure.
-5. `POST /api/auth/logout` revokes the session server-side and clears the cookie.
+5. Cookie-authenticated state-changing requests must send the exact configured `APP_URL` origin. Missing or mismatched Origin values are rejected with 403. This applies to logout, subscription checkout, billing portal, feature, and usage mutations.
+6. `POST /api/auth/logout` revokes the session server-side and clears the cookie.
 
 The request endpoint returns the same message for known and unknown email addresses. Tokens are random and never stored in plaintext. Configure Resend for real delivery; without `RESEND_API_KEY`, the existing local dry-run logs the email destination and does not deliver a link.
 
@@ -38,4 +39,4 @@ The app treats Stripe as the source of truth. Do not grant paid features based o
 
 ## Production follow-ups
 
-This is a practice implementation, not a production identity platform. Add CSRF protection and Origin validation for cookie-authenticated mutations, session rotation and device/session management, login-link resend throttling by email, durable email delivery, cleanup jobs for expired tokens/sessions, and stronger abuse detection. The current process-local IP limiter is not shared across replicas. Review the deployment guide before public exposure.
+This is a practice implementation, not a production identity platform. Remaining production follow-ups include session rotation and device/session management, login-link resend throttling by email (in addition to the current per-IP limit), durable email delivery, cleanup jobs for expired tokens/sessions, shared distributed rate limiting, and stronger abuse detection. Origin validation is implemented for cookie-authenticated mutations, but it does not by itself make this a production identity platform. Review the deployment guide before public exposure.
