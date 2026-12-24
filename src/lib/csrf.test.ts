@@ -31,5 +31,6 @@ describe("hasCustomerSessionCookie", () => {
     expect(hasCustomerSessionCookie(undefined)).toBe(false);
     expect(hasCustomerSessionCookie("theme=dark; payment_lab_session=")).toBe(false);
     expect(hasCustomerSessionCookie("payment_lab_session_old=token")).toBe(false);
+    expect(hasCustomerSessionCookie("payment_lab_session=; payment_lab_session=opaque-token")).toBe(true);
   });
 });
