@@ -8,13 +8,24 @@
 
 A hands-on TypeScript and Bun reference implementation for learning and practicing the end-to-end SaaS payment lifecycle—covering Stripe Checkout, signature-verified webhooks, a PostgreSQL transactional outbox, Inngest durable background jobs, subscriptions, usage-based entitlements, idempotent refunds, and transactional emails.
 
-> [!IMPORTANT]
-> **Learning & Reference Project Only.** Always use **Stripe test mode** (`sk_test_...`). Never use real customer data or live payment keys without completing production hardening (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
+> [!WARNING]
+> **Not production-ready.** This repository is an educational reference implementation under active development. Use Stripe test mode (`sk_test_...`) and synthetic data only. Do not use live payment keys or real customer data. Review [the deployment checklist](docs/DEPLOYMENT.md) and complete the production-readiness gates before any live deployment.
+
+## Project Status
+
+- **Stage:** Learning/reference implementation; M1–M10 features are documented, with remaining verification and hardening tracked in the roadmap.
+- **Next milestone:** M11 — production hardening and payment lifecycle verification.
+- **Stability:** APIs, database schema, and configuration may change while the project evolves. Pin a commit if you experiment with it.
+- **Product scope:** This is not yet a hosted billing service, a drop-in billing SDK, or a production-ready WordPress licensing platform.
+
+See the [implementation roadmap](docs/ROADMAP.md) for planned milestones and acceptance criteria, and [practice exercises](docs/EXERCISES.md) for the implementation checklist.
 
 ---
 
 ## Table of Contents
 
+- [Project Status](#project-status)
+- [Who This Project Is For](#who-this-project-is-for)
 - [Features](#features)
 - [Tech Stack](#tech-stack)
 - [Architecture & Payment Flow](#architecture--payment-flow)
@@ -31,6 +42,12 @@ A hands-on TypeScript and Bun reference implementation for learning and practici
 - [License](#license)
 
 ---
+
+## Who This Project Is For
+
+This project is intended for developers who want to study the payment lifecycle behind a small SaaS application: checkout, webhook verification, durable event processing, subscriptions, refunds, customer access, and usage limits. It is suitable for local experimentation, code review, and learning exercises.
+
+It is not a turnkey payment product. You are responsible for reviewing the implementation, adapting it to your business and jurisdiction, and completing the security, operational, and provider-specific work described in the roadmap before production use.
 
 ## Features
 
@@ -128,11 +145,13 @@ sequenceDiagram
    bun install
    ```
 
-4. **Push the database schema**
+4. **Create the local database schema**
 
    ```bash
    bun run db:push
    ```
+
+   `db:push` is intended for local practice. For a release or deployment workflow, use reviewed Drizzle migrations (`bun run db:generate` and `bun run db:migrate`) rather than pushing schema changes directly. See [the deployment checklist](docs/DEPLOYMENT.md).
 
 5. **Start the API and Inngest Dev Server** (in separate terminals)
 
@@ -293,6 +312,7 @@ Configure these events in Stripe test mode (or via `stripe listen`):
 
 ## Documentation & Exercises
 
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Product direction and M11–M20 implementation roadmap
 - [docs/EXERCISES.md](docs/EXERCISES.md) — Milestone checklist and suggested practice tasks
 - [docs/CUSTOMER-ACCOUNTS.md](docs/CUSTOMER-ACCOUNTS.md) — Customer accounts, magic-link auth, and subscriptions guide
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Production deployment checklist
@@ -302,14 +322,18 @@ Configure these events in Stripe test mode (or via `stripe listen`):
 
 ## Contributing
 
-Contributions, bug reports, and improvements are welcome!
+Contributions, bug reports, documentation fixes, and thoughtful design discussions are welcome. For substantial changes, open an issue first so the scope and approach can be discussed before implementation.
 
-1. Fork the repository and create a feature branch (`git checkout -b feat/my-improvement`).
-2. Run type checking and tests before committing:
+1. Fork the repository and create a focused feature branch (`git checkout -b feat/my-improvement`).
+2. Keep changes small and explain any security, schema, or payment-lifecycle implications.
+3. Install dependencies and run the checks:
    ```bash
-   bun run typecheck && bun run test
+   bun install --frozen-lockfile
+   bun run typecheck
+   bun run test
    ```
-3. Open a pull request with a clear description of the change.
+4. Include or update tests and documentation when behavior, configuration, or API contracts change.
+5. Open a pull request describing the motivation, implementation, verification performed, and any follow-up work. Never include secrets, live payment credentials, or real customer data.
 
 ---
 
