@@ -23,12 +23,12 @@ import { hashRecoveryToken, verifyRecoveryToken } from "./lib/recovery";
 import { routeStripeEvent } from "./lib/webhook-routing";
 import { dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "./lib/webhook-outbox";
 import { inngest } from "./jobs/client";
-import { completePurchase, dispatchPendingWebhookOutboxJob, expireCheckout, processRefund, reconcileStripePaymentsJob } from "./jobs/functions";
+import { cleanupExpiredAuthRecordsJob, completePurchase, dispatchPendingWebhookOutboxJob, expireCheckout, processRefund, reconcileStripePaymentsJob } from "./jobs/functions";
 
 const app = new Hono();
 const port = Number(process.env.PORT ?? 3000);
 const appUrl = process.env.APP_URL ?? `http://localhost:${port}`;
-const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutboxJob, reconcileStripePaymentsJob, syncSubscription];
+const functions = [completePurchase, expireCheckout, processRefund, dispatchPendingWebhookOutboxJob, reconcileStripePaymentsJob, cleanupExpiredAuthRecordsJob, syncSubscription];
 
 app.use("*", async (c, next) => {
   const supplied = c.req.header("x-request-id") ?? "";
@@ -173,8 +173,19 @@ app.post("/api/auth/request-link", async (c) => {
   return c.json({ message: "If the address is eligible, a sign-in link has been sent." });
 });
 
-app.get("/api/auth/verify", async (c) => {
+// Email security scanners commonly prefetch GET links. Keep GET side-effect-free:
+// only an explicit form submission (POST) may consume a one-time login token.
+app.get("/api/auth/verify", (c) => {
   const token = c.req.query("token") ?? "";
+  if (!isValidOpaqueToken(token)) return c.text("This sign-in link is invalid or expired.", 410);
+  c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", "no-referrer");
+  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Confirm sign in</title><body style="font:16px system-ui;max-width:480px;margin:10vh auto;padding:24px"><h1>Confirm sign in</h1><p>Continue to sign in to your Payment Lifecycle Lab account.</p><form method="post" action="/api/auth/verify"><input type="hidden" name="token" value="${token}"><button type="submit">Continue securely</button></form></body></html>`);
+});
+
+app.post("/api/auth/verify", async (c) => {
+  const form = await c.req.parseBody();
+  const token = typeof form.token === "string" ? form.token : "";
   if (!isValidOpaqueToken(token)) return c.text("This sign-in link is invalid or expired.", 410);
   const result = await db.transaction(async (tx) => {
     const [login] = await tx.select().from(loginTokens)
