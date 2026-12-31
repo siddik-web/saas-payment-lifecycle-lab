@@ -10,7 +10,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 export const rateLimitBuckets = pgTable("rate_limit_buckets", {
-  key: text("key").primaryKey(),
+  key: text("bucket_key").primaryKey(),
   count: integer("count").notNull(),
   resetAt: timestamp("reset_at").notNull(),
 });
