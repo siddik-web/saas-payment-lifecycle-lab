@@ -22,7 +22,9 @@ Checkout is limited to 10 requests per minute per IP, recovery to 20, and admin 
 
 Customer accounts use an HttpOnly, SameSite=Lax session cookie (Secure in production). State-changing customer routes that receive this session cookie now require an exact `Origin` match with the configured `APP_URL`; missing, opaque (`null`), malformed, and cross-origin values are rejected with 403. This protects logout, subscription checkout, billing portal, feature, and usage mutations against cross-site browser requests. Requests without the customer session cookie continue to normal route authentication and validation. Browser clients must use the configured application origin. This Origin check is an additional CSRF defense, not a substitute for reviewing cookie policy and deployment configuration.
 
-An Inngest job runs daily at 03:17 UTC to delete expired or consumed login tokens and expired or revoked customer sessions. Verify the scheduled function is registered and executing in the Inngest dashboard.\n\nThe shared admin bearer token is a learning guard; use a proper identity provider, role checks, token rotation, and private network controls for production.
+An Inngest job runs daily at 03:17 UTC to delete expired or consumed login tokens and expired or revoked customer sessions. Verify the scheduled function is registered and executing in the Inngest dashboard.
+
+The shared admin bearer token is a learning guard; use a proper identity provider, role checks, token rotation, and private network controls for production.
 
 ## Health and monitoring
 
