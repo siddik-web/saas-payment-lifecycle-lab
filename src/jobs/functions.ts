@@ -1,7 +1,7 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, isNotNull, lt, or } from "drizzle-orm";
 import { inngest } from "./client";
 import { db } from "../db";
-import { purchases } from "../db/schema";
+import { authSessions, loginTokens, purchases } from "../db/schema";
 import { createRecoveryToken, hashRecoveryToken, shouldSendRecoveryEmail } from "../lib/recovery";
 import { getStripe } from "../lib/stripe";
 import { abandonedCheckoutEmailHtml, adminPurchaseEmailHtml, purchaseEmailHtml, refundEmailHtml, sendEmail } from "../lib/email";
@@ -242,5 +242,29 @@ export const reconcileStripePaymentsJob = inngest.createFunction(
       getStripe(),
       (event) => inngest.send(event),
     );
+  }),
+);
+
+
+// Daily cleanup for one-time login tokens and revocable customer sessions.
+// This is safe to run on every deployment because deletes are idempotent.
+export const cleanupExpiredAuthRecordsJob = inngest.createFunction(
+  { id: "cleanup-expired-auth-records", retries: 2, concurrency: { limit: 1 } },
+  { cron: "17 3 * * *" },
+  async ({ step }) => step.run("delete-expired-auth-records", async () => {
+    const now = new Date();
+    const deletedLoginTokens = await db.delete(loginTokens)
+      .where(or(lt(loginTokens.expiresAt, now), isNotNull(loginTokens.consumedAt)))
+      .returning({ id: loginTokens.id });
+    const deletedSessions = await db.delete(authSessions)
+      .where(or(lt(authSessions.expiresAt, now), isNotNull(authSessions.revokedAt)))
+      .returning({ id: authSessions.id });
+
+    const result = {
+      loginTokensDeleted: deletedLoginTokens.length,
+      sessionsDeleted: deletedSessions.length,
+    };
+    logger.info("expired_auth_records_cleaned", result);
+    return result;
   }),
 );
