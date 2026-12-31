@@ -5,7 +5,7 @@ import { consumeRateLimit, rateLimit } from "../src/lib/rate-limit";
 describe("rateLimit", () => {
   it("blocks requests after the configured window budget", async () => {
     const app = new Hono();
-    app.use("*", rateLimit({ prefix: "test", limit: 2, windowMs: 60_000 }));
+    app.use("*", rateLimit({ prefix: `test-${crypto.randomUUID()}`, limit: 2, windowMs: 60_000 }));
     app.get("/", (c) => c.json({ ok: true }));
 
     const first = await app.request("/", { headers: { "x-forwarded-for": "192.0.2.10" } });
@@ -20,7 +20,7 @@ describe("rateLimit", () => {
 
   it("isolates buckets by client address", async () => {
     const app = new Hono();
-    app.use("*", rateLimit({ prefix: "test-isolation", limit: 1, windowMs: 60_000 }));
+    app.use("*", rateLimit({ prefix: `test-isolation-${crypto.randomUUID()}`, limit: 1, windowMs: 60_000 }));
     app.get("/", (c) => c.text("ok"));
 
     expect((await app.request("/", { headers: { "x-forwarded-for": "192.0.2.11" } })).status).toBe(200);
@@ -28,7 +28,7 @@ describe("rateLimit", () => {
   });
 });
 
-describe("consumeRateLimit local development fallback", () => {
+describe("consumeRateLimit", () => {
   it("enforces a bucket budget and isolates keys", async () => {
     const suffix = crypto.randomUUID();
     const first = await consumeRateLimit(`unit:${suffix}:a`, 2, 60_000);
