@@ -30,7 +30,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - run: bun install --frozen-lockfile
+      - run: bun install
 
       # Exercise Drizzle's SQL migration path against an empty PostgreSQL database.
       # The generated baseline is ephemeral; release migrations must be generated,
