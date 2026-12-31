@@ -4,7 +4,7 @@
 
 1. A customer requests a link at `/login` (`POST /api/auth/request-link`).
 2. The app creates a random one-time token, stores only its SHA-256 hash, and emails the link.
-3. The link expires after 15 minutes and can be consumed once at `GET /api/auth/verify`.
+3. Opening the email link with `GET /api/auth/verify` displays a confirmation page only; it does not consume the token. This prevents email security scanners from using the one-time link before the customer. The customer explicitly submits the confirmation form with `POST /api/auth/verify` to consume the token.
 4. Successful verification creates a 30-day opaque session. The browser receives an HttpOnly, SameSite=Lax cookie; production also sets Secure.
 5. Cookie-authenticated state-changing requests must send the exact configured `APP_URL` origin. Missing or mismatched Origin values are rejected with 403. This applies to logout, subscription checkout, billing portal, feature, and usage mutations.
 6. `POST /api/auth/logout` revokes the session server-side and clears the cookie.
@@ -39,4 +39,4 @@ The app treats Stripe as the source of truth. Do not grant paid features based o
 
 ## Production follow-ups
 
-This is a practice implementation, not a production identity platform. Remaining production follow-ups include session rotation and device/session management, login-link resend throttling by email (in addition to the current per-IP limit), durable email delivery, cleanup jobs for expired tokens/sessions, shared distributed rate limiting, and stronger abuse detection. Origin validation is implemented for cookie-authenticated mutations, but it does not by itself make this a production identity platform. Review the deployment guide before public exposure.
+This is a practice implementation, not a production identity platform. Remaining production follow-ups include session rotation and device/session management, login-link resend throttling by email (in addition to the current per-IP limit), durable email delivery, shared distributed rate limiting, and stronger abuse detection. Daily cleanup of expired login tokens and expired/revoked sessions is now scheduled through Inngest. Origin validation is implemented for cookie-authenticated mutations, but it does not by itself make this a production identity platform. Review the deployment guide before public exposure.
