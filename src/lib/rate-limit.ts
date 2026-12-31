@@ -12,9 +12,9 @@ export type RateLimitResult = {
 async function consumeSharedBucket(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
   const resetAt = new Date(Date.now() + windowMs);
   const result = await pool.query<{ count: number; reset_at: Date | string }>(
-    `INSERT INTO rate_limit_buckets (key, count, reset_at)
+    `INSERT INTO rate_limit_buckets (bucket_key, count, reset_at)
      VALUES ($1, 1, $2)
-     ON CONFLICT (key) DO UPDATE SET
+     ON CONFLICT (bucket_key) DO UPDATE SET
        count = CASE
          WHEN rate_limit_buckets.reset_at <= NOW() THEN 1
          ELSE rate_limit_buckets.count + 1
@@ -28,7 +28,7 @@ async function consumeSharedBucket(key: string, limit: number, windowMs: number)
   );
   const row = result.rows[0];
   if (!row) throw new Error("Rate limiter did not return a bucket");
-  const bucketResetAt = new Date(row.reset_at).getTime();
+  const bucketResetAt = row.reset_at instanceof Date ? row.reset_at.getTime() : Date.parse(row.reset_at);
   return { allowed: row.count <= limit, count: row.count, resetAt: bucketResetAt };
 }
 
