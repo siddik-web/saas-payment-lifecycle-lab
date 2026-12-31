@@ -1,9 +1,9 @@
 import "dotenv/config";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { logger } from "./lib/logger";
 import { incrementMetric, metricsSnapshot } from "./lib/metrics";
-import { rateLimit } from "./lib/rate-limit";
+import { consumeRateLimit, rateLimit } from "./lib/rate-limit";
 import { hasCustomerSessionCookie, isTrustedOrigin } from "./lib/csrf";
 import { serve } from "@hono/node-server";
 import { serve as serveInngest } from "inngest/hono";
@@ -154,7 +154,17 @@ async function authenticatedUser(cookieHeader: string | undefined) {
 app.post("/api/auth/request-link", async (c) => {
   const parsed = z.object({ email: z.string().email().max(255) }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "A valid email address is required" }, 400);
-  const email = parsed.data.email.toLowerCase();
+  const email = parsed.data.email.trim().toLowerCase();
+  const emailKey = createHash("sha256").update(email).digest("hex");
+  try {
+    const emailLimit = await consumeRateLimit(`magic-link:email:${emailKey}`, 3, 15 * 60_000);
+    if (!emailLimit.allowed) {
+      c.header("Retry-After", String(Math.max(1, Math.ceil((emailLimit.resetAt - Date.now()) / 1000))));
+      return c.json({ error: "Too many sign-in link requests. Please try again later." }, 429);
+    }
+  } catch {
+    return c.json({ error: "Sign-in is temporarily unavailable. Please try again later." }, 503);
+  }
   await db.insert(users).values({ id: crypto.randomUUID(), email }).onConflictDoNothing();
   const user = await db.query.users.findFirst({ where: eq(users.email, email) });
   if (user) {
