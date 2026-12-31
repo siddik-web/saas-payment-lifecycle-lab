@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
-import { rateLimit } from "../src/lib/rate-limit";
+import { consumeRateLimit, rateLimit } from "../src/lib/rate-limit";
 
 describe("rateLimit", () => {
   it("blocks requests after the configured window budget", async () => {
@@ -25,5 +25,20 @@ describe("rateLimit", () => {
 
     expect((await app.request("/", { headers: { "x-forwarded-for": "192.0.2.11" } })).status).toBe(200);
     expect((await app.request("/", { headers: { "x-forwarded-for": "192.0.2.12" } })).status).toBe(200);
+  });
+});
+
+describe("consumeRateLimit local development fallback", () => {
+  it("enforces a bucket budget and isolates keys", async () => {
+    const suffix = crypto.randomUUID();
+    const first = await consumeRateLimit(`unit:${suffix}:a`, 2, 60_000);
+    const second = await consumeRateLimit(`unit:${suffix}:a`, 2, 60_000);
+    const blocked = await consumeRateLimit(`unit:${suffix}:a`, 2, 60_000);
+    const isolated = await consumeRateLimit(`unit:${suffix}:b`, 2, 60_000);
+
+    expect(first.allowed).toBe(true);
+    expect(second.allowed).toBe(true);
+    expect(blocked.allowed).toBe(false);
+    expect(isolated.allowed).toBe(true);
   });
 });
