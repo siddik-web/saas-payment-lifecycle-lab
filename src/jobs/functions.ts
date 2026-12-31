@@ -1,7 +1,7 @@
 import { and, eq, isNull, isNotNull, lt, or } from "drizzle-orm";
 import { inngest } from "./client";
 import { db } from "../db";
-import { authSessions, loginTokens, purchases } from "../db/schema";
+import { authSessions, loginTokens, purchases, rateLimitBuckets } from "../db/schema";
 import { createRecoveryToken, hashRecoveryToken, shouldSendRecoveryEmail } from "../lib/recovery";
 import { getStripe } from "../lib/stripe";
 import { abandonedCheckoutEmailHtml, adminPurchaseEmailHtml, purchaseEmailHtml, refundEmailHtml, sendEmail } from "../lib/email";
@@ -259,10 +259,14 @@ export const cleanupExpiredAuthRecordsJob = inngest.createFunction(
     const deletedSessions = await db.delete(authSessions)
       .where(or(lt(authSessions.expiresAt, now), isNotNull(authSessions.revokedAt)))
       .returning({ id: authSessions.id });
+    const deletedRateLimitBuckets = await db.delete(rateLimitBuckets)
+      .where(lt(rateLimitBuckets.resetAt, now))
+      .returning({ key: rateLimitBuckets.key });
 
     const result = {
       loginTokensDeleted: deletedLoginTokens.length,
       sessionsDeleted: deletedSessions.length,
+      rateLimitBucketsDeleted: deletedRateLimitBuckets.length,
     };
     logger.info("expired_auth_records_cleaned", result);
     return result;
