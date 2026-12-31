@@ -31,6 +31,41 @@ jobs:
         with:
           bun-version: latest
       - run: bun install
-      - run: bun run db:push
+
+      # Exercise Drizzle's SQL migration path against an empty PostgreSQL database.
+      # The generated baseline is ephemeral; release migrations must be generated,
+      # reviewed, and committed separately before production deployment.
+      - name: Generate baseline migration
+        run: bun run db:generate
+      - name: Apply migrations to clean database
+        run: bun run db:migrate
+      - name: Verify required tables exist
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
+            DO \$\$
+            DECLARE
+              required_table text;
+            BEGIN
+              FOREACH required_table IN ARRAY ARRAY[
+                'users',
+                'purchases',
+                'login_tokens',
+                'auth_sessions',
+                'subscriptions',
+                'stripe_events',
+                'webhook_outbox',
+                'side_effects',
+                'refund_audits',
+                'usage_counters',
+                'rate_limit_buckets'
+              ]
+              LOOP
+                IF to_regclass('public.' || required_table) IS NULL THEN
+                  RAISE EXCEPTION 'Missing required table: %', required_table;
+                END IF;
+              END LOOP;
+            END
+            \$\$;
+          "
       - run: bun run typecheck
       - run: bun run test
