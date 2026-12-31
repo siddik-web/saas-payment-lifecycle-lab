@@ -60,7 +60,7 @@ It is not a turnkey payment product. You are responsible for reviewing the imple
 - **Real-Time Entitlements & Usage Metering**: PostgreSQL-backed Pro/Free entitlement checks and atomic UTC-monthly usage counters (`3` Free / `1,000` Pro monthly units).
 - **Opt-In Abandoned Checkout Recovery**: Sends a single HMAC-signed, 48-hour, one-time recovery link when an opted-in checkout session expires.
 - **Transactional Email Previews**: Reusable React Email templates (`src/emails/templates.tsx`) with Mailtrap (local sandbox) and Resend support.
-- **Production Hardening Primitives**: Structured JSON logging with request IDs, process-local per-IP rate limiting, `/health/live` & `/health/ready` probes, `/metrics`, and a 15-minute Stripe reconciliation job.
+- **Production Hardening Primitives**: Structured JSON logging with request IDs, PostgreSQL-backed distributed per-IP rate limiting and per-email magic-link throttling, `/health/live` & `/health/ready` probes, `/metrics`, and a 15-minute Stripe reconciliation job.
 
 ---
 
