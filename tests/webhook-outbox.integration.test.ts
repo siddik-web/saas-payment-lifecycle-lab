@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type Stripe from "stripe";
 import { eq } from "drizzle-orm";
-import { purchases, sideEffects, stripeEvents, users, webhookOutbox, usageCounters } from "../src/db/schema";
+import { purchases, sideEffects, stripeEvents, users, webhookOutbox, usageCounters, subscriptions } from "../src/db/schema";
 import { consumeUsage } from "../src/lib/usage";
+import { syncStripeSubscription } from "../src/lib/subscriptions";
+import { resolveEntitlements } from "../src/lib/entitlements";
 import { dispatchPendingWebhookOutbox, dispatchWebhookOutboxEntry, persistVerifiedStripeEvent } from "../src/lib/webhook-outbox";
 import { markCheckoutAbandoned } from "../src/lib/purchase-state";
 import { runIdempotentSideEffect } from "../src/lib/side-effects";
@@ -22,6 +24,7 @@ describe.skipIf(!databaseEnabled)("webhook outbox PostgreSQL integration", () =>
 
   beforeEach(async () => {
     await database.delete(usageCounters);
+    await database.delete(subscriptions);
     await database.delete(sideEffects);
     await database.delete(webhookOutbox);
     await database.delete(stripeEvents);
@@ -214,6 +217,66 @@ describe.skipIf(!databaseEnabled)("webhook outbox PostgreSQL integration", () =>
     expect(december.allowed).toBe(true);
     expect(january.allowed).toBe(true);
     expect(january.periodStart.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+  });
+
+
+  it("upserts subscription lifecycle updates and resolves Pro access from provider status", async () => {
+    await database.insert(users).values({ id: "subscription_user", email: "subscription@example.test" });
+    let status: Stripe.Subscription.Status = "active";
+    let periodEnd = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
+    const stripe = {
+      subscriptions: {
+        retrieve: async (id: string) => ({
+          id,
+          metadata: { userId: "subscription_user" },
+          customer: "cus_subscription_test",
+          items: { data: [{ price: { id: "price_pro_test" } }] },
+          status,
+          current_period_end: periodEnd,
+          cancel_at_period_end: false,
+        }),
+      },
+    } as unknown as Stripe;
+
+    const active = await syncStripeSubscription(database, stripe, "sub_lifecycle_test");
+    expect(active.status).toBe("active");
+    const [activeRow] = await database.select().from(subscriptions)
+      .where(eq(subscriptions.stripeSubscriptionId, "sub_lifecycle_test"));
+    expect(resolveEntitlements(activeRow!, "price_pro_test").plan).toBe("pro");
+
+    status = "past_due";
+    await syncStripeSubscription(database, stripe, "sub_lifecycle_test");
+    const [pastDueRow] = await database.select().from(subscriptions)
+      .where(eq(subscriptions.stripeSubscriptionId, "sub_lifecycle_test"));
+    expect(pastDueRow?.status).toBe("past_due");
+    expect(resolveEntitlements(pastDueRow!, "price_pro_test").plan).toBe("free");
+
+    status = "canceled";
+    periodEnd = Math.floor(Date.now() / 1000) - 60;
+    await syncStripeSubscription(database, stripe, "sub_lifecycle_test");
+    const rows = await database.select().from(subscriptions)
+      .where(eq(subscriptions.stripeSubscriptionId, "sub_lifecycle_test"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe("canceled");
+    expect(resolveEntitlements(rows[0]!, "price_pro_test").plan).toBe("free");
+  });
+
+  it("rejects subscription updates without internal user metadata or a recurring price", async () => {
+    const stripe = {
+      subscriptions: {
+        retrieve: async () => ({
+          id: "sub_invalid_test",
+          metadata: {},
+          customer: "cus_invalid_test",
+          items: { data: [] },
+          status: "active",
+          current_period_end: Math.floor(Date.now() / 1000) + 3600,
+          cancel_at_period_end: false,
+        }),
+      },
+    } as unknown as Stripe;
+    await expect(syncStripeSubscription(database, stripe, "sub_invalid_test"))
+      .rejects.toThrow("Subscription is missing required userId metadata or price");
   });
 
 });
