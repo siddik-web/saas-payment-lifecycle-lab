@@ -42,6 +42,29 @@ An Inngest cron runs every 15 minutes. It checks up to 100 old pending local pur
 
 Reconciliation is a safety net, not a replacement for signed webhooks. Review `stripe_payment_missing_local_purchase` alerts manually; the app intentionally does not fabricate purchase rows or grant access for unknown records.
 
+
+## Stripe test-mode lifecycle matrix
+
+Use a dedicated Stripe test-mode account and synthetic email addresses only. Never use live keys or real customer records for M11 verification. Set `STRIPE_SECRET_KEY=sk_test_...`, configure the matching `STRIPE_WEBHOOK_SECRET`, and set `STRIPE_SUBSCRIPTION_PRICE_ID` to a recurring test Price before starting the API and Inngest dev server.
+
+Run the following scenarios in staging/local test mode and retain Stripe event IDs, application log request IDs, resulting database state, and entitlement results as release evidence:
+
+| Scenario | Test action | Expected result |
+| --- | --- | --- |
+| Subscription activation | Complete a subscription Checkout Session for the configured test Price | Subscription sync stores `active`; Pro entitlements are enabled |
+| Renewal/payment success | Advance a Stripe test clock or create the next test invoice and pay it | `invoice.payment_succeeded` refreshes subscription state and period end |
+| Payment failure | Use a Stripe test clock/payment-method scenario to fail an invoice | `invoice.payment_failed` refreshes state; `past_due` does not receive Pro entitlements |
+| Cancellation | Cancel immediately and at period end | Subscription status and cancellation flag reflect provider state; access follows the configured status/period-end policy |
+| Refund | Refund a completed one-time test payment, first partially then fully | Refunded amount is monotonic; partial refund preserves access; full refund revokes access |
+| Duplicate webhook | Replay a previously delivered event from the Stripe Dashboard/CLI | One inbox and outbox row remain; downstream processing is idempotent |
+| Retry/recovery | Temporarily stop Inngest delivery, send a test webhook, then restore delivery | Pending outbox is retried; stale leases can be reclaimed; repeatedly failed rows enter dead-letter |
+| Reconciliation | Leave a paid Checkout Session pending locally, then run reconciliation | Paid session is re-queued and purchase completion is applied once |
+| Abandoned checkout | Expire an opted-in test Checkout Session | Purchase becomes abandoned and at most one recovery email is sent; no email is sent without consent |
+
+For subscription scenarios, use Stripe test clocks where supported so renewal and period-end cancellation can be advanced without waiting. Confirm the final state through the account/entitlements endpoint and the `subscriptions` table. For webhook replay, reuse the original event ID; a newly created event is not a duplicate delivery.
+
+**Evidence status:** automated PostgreSQL integration coverage exercises subscription upserts, active-to-past-due-to-canceled transitions, entitlement changes, duplicate webhook persistence, outbox retry/lease recovery, and related payment helpers. The Stripe test-mode scenarios above are an operator-run staging checklist; they are not claimed as executed by CI. Attach actual event IDs and logs to the release record before declaring M11 complete.
+
 ## Release verification
 
 1. Run `bun install --frozen-lockfile`, `bun run typecheck`, and `bun run test`.
